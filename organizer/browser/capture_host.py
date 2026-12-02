@@ -66,7 +66,7 @@ def capture(message):
     if not (course or page_title or course_id or source_page):return {"skip":True}
     # Preserve a recognized course identifier separately from the generic source page.
     page=origin+"/?course_id="+course_id if course_id else origin
-    info=DownloadContext(page_title=page_title,downloaded_at=completed.isoformat(),course_name=course,
+    info=DownloadContext(domain=parts.hostname.casefold(),page_title=page_title,downloaded_at=completed.isoformat(),course_name=course,
                          course_page=page,source_page=source_page)
     feedback.record_download(file_uid(path,st),info)
     return {"ok":True}

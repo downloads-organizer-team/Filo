@@ -14,7 +14,6 @@ from organizer.analysis.scan_progress import ScanProgress
 from organizer.files import feedback
 from organizer.files import storage
 from organizer.files import entry_names
-from organizer.analysis.readers import course_cover
 from organizer.analysis.similarity import compare
 from organizer.models import Study, ScanOptions, ScanResult, FileRow, GroupRow, MoveRow, MovePreview, RelatedFile, HistoryEvent
 from organizer.search.file_search import SearchResult
@@ -31,8 +30,6 @@ def group_reason(group):
     if kind=="batch":return "다운로드 시각 · "+group.title
     if kind=="manual":return "직접 지정 · "+group.title
     if kind=="folder":return "기존 폴더 · "+group.title
-    if kind in {"confirmed","lms","cover"}:
-        return {"confirmed":"확인한 과목명","lms":"강좌 출처","cover":"문서 표지"}[kind]+" · "+group.title
     if kind in {"filename","activity"} or group.title_note.startswith(("모든 파일 이름","파일명에 반복된")):
         return "파일명 · "+group.title
     return group.title_note.split(" · 기존 폴더 ")[0]
@@ -239,14 +236,13 @@ class Desktop:
                 g.title_kind,g.title_note="manual","사용자가 지정한 폴더 이름"
             self.plan=None
             return dict(title=title,note=g.title_note,reason=group_reason(g),layout=self.review({}))
-        if kind=="assign":feedback.assign(self.study,files,dest,**kw)
-        elif kind=="create":feedback.create(self.study,files,title,**kw)
-        elif kind=="split":feedback.split(self.study,g,files,title,**kw)
-        elif kind=="merge" and dest:feedback.merge(self.study,g,dest,**kw)
-        elif kind=="rename":feedback.rename(self.study,g,title,**kw)
-        elif kind=="course":feedback.set_course_title(self.study,g,title)
+        if kind=="assign":feedback.assign(self.study,files,dest,allow_cross_course=True)
+        elif kind=="create":feedback.create(self.study,files,title,allow_cross_course=True)
+        elif kind=="split":feedback.split(self.study,g,files,title,allow_cross_course=True)
+        elif kind=="merge" and dest:feedback.merge(self.study,g,dest,allow_cross_course=True)
+        elif kind=="rename":feedback.rename(self.study,g,title,allow_cross_course=True)
         elif kind in ("must","cannot","clear") and len(files)==2:
-            feedback.save_edit(self.study,relation=(*files,kind),**kw)
+            feedback.save_edit(self.study,relation=(*files,kind),allow_cross_course=True)
         else:raise ValueError("그룹과 파일 선택을 확인하세요.")
         self.plan=None
         return True
@@ -369,9 +365,7 @@ class Desktop:
         if action=="cover":
             g=self.group(args["group"])
             if g is None:raise ValueError("그룹을 선택하세요.")
-            if g.title_kind in {"lms","cover","manual","confirmed"}:return [g.title,g.title_note]
-            title,source=course_cover(g.members)
-            return [title or g.title,source]
+            return [g.title,g.title_note]
         if action not in ("detail","matrix","pair","edit","review","preview","execute"):raise ValueError("알 수 없는 작업입니다.")
         return getattr(self,action)(args)
 

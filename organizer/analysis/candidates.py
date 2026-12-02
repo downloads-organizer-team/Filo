@@ -1,32 +1,33 @@
 from collections import Counter
 import re
 from uuid import uuid5, NAMESPACE_URL
-from organizer.analysis.course_source import group_scope
-from organizer.analysis.course_titles import find_title
-from organizer.analysis.features import LEXICON
+from organizer.analysis.features import LEXICON, SERIES, VERSION, clean
 from organizer.models import Group
 from organizer.analysis.readers import SESSION_LABEL
+
+
+def _series_prefix_title(members):
+    prefixes = []
+    for f in members:
+        stem = VERSION.sub(" ", f.path.stem)
+        m = SERIES.search(clean(stem))
+        if not m:
+            return ""
+        pre = stem[:m.start()].strip(" _-.[]()")
+        if not pre:
+            return ""
+        prefixes.append(pre)
+    if prefixes and len({p.casefold() for p in prefixes}) == 1:
+        return prefixes[0]
+    return ""
 
 def assign_title(study,group,rules,read_covers=False):
     if group.gid in rules.names:
         group.title,group.title_note=rules.names[group.gid],"사용자가 지정한 그룹 이름"
         group.title_kind="manual"
         return
-    scope=group_scope(group.members)
-    if scope in rules.course_titles:
-        group.title,group.title_note=rules.course_titles[scope],"사용자가 확인한 과목명 · 같은 강좌 출처"
-        group.title_kind="confirmed"
-        return
     activities=[study.activities[f.index] for f in group.members]
     named_activity=all(activities) and len({a.title.casefold() for a in activities})==1
-    name,note,group.title_kind=find_title(group.members,read_covers and not named_activity,
-                                         filename_prefix=not named_activity)
-    if name:
-        group.title,group.title_note=name,note
-        return
-    if group.title_kind=="conflict":
-        group.title,group.title_note="과목명 확인 필요",note
-        return
     if named_activity:
         activity=activities[0]
         editions={a.edition for a in activities if a.edition}
@@ -45,24 +46,39 @@ def assign_title(study,group,rules,read_covers=False):
         group.title_note=("형식이 같은 긴 식별자 · 기록된 다운로드 시각 차이 5분 이내" if recorded
                           else "형식이 같은 긴 식별자 · 같은 다운로드 사이트와 2분 이내의 파일 생성 시각")
         return
+    vectors=[study.vectors[f.index] for f in group.members]
+    literal=Counter(k for vec in vectors for k in vec.literal if not SESSION_LABEL.fullmatch(k))
+    shared=[k for k,n in literal.items() if n==len(vectors)]
+    series_prefix=_series_prefix_title(group.members)
+    if series_prefix:
+        group.title=series_prefix
+        group.title_kind="filename"
+        group.title_note="파일명 회차 앞에 반복된 이름 · "+group.title
+        return
     series={study.series_ids[f.index] for f in group.members}
     if len(series)==1 and None not in series:
-        numbers=sorted({f.number for f in group.members})
-        label="주차" if group.members[0].pattern=="주차" else "회차"
-        group.title=f"{label}별 자료 ({numbers[0]}–{numbers[-1]}{label})"
+        if shared:
+            from organizer.analysis.topics import common_phrase
+            phrase=common_phrase(group.members,shared)
+            group.title=phrase or min(shared,key=lambda k:(-study.idf.get(k,0),k))
+            group.title_kind="topic"
+            group.title_note="연속된 순번과 공통 주제 · "+group.title
+            return
+        numbers=sorted({f.number for f in group.members if f.number is not None})
+        pat=group.members[0].pattern
+        label="주차" if pat=="주차" else "회차" if pat in {"회차","강의"} else "연번"
+        span=f" ({numbers[0]}–{numbers[-1]})" if len(numbers)>=2 else ""
+        group.title=f"{label} 자료{span}" if label=="연번" else f"{label}별 자료 ({numbers[0]}–{numbers[-1]}{label})"
         group.title_kind="series"
-        group.title_note="파일명에서 회차가 이어지고 자료 구성이 반복됩니다."
+        group.title_note="파일명에서 순번이 이어지고 자료 구성이 반복됩니다."
         return
     phrases={study.bilingual_topics[f.index] for f in group.members}
     if len(phrases)==1 and all(phrases):
         group.title=next(iter(phrases))
         group.title_note="파일명에 반복된 한영 병기와 공통 주제 · "+group.title
         return
-    vectors=[study.vectors[f.index] for f in group.members]
-    literal=Counter(k for vec in vectors for k in vec.literal if not SESSION_LABEL.fullmatch(k))
     context=Counter(k for vec in vectors for k in vec.context)
-    shared=[k for k,n in literal.items() if n==len(vectors)]
-    group.title_note=note or "파일명에서 추정한 작업 · 그룹 이름을 확인하세요"
+    group.title_note="파일명에서 추정한 작업 · 그룹 이름을 확인하세요"
     if shared:
         from organizer.analysis.topics import common_phrase
         phrase=common_phrase(group.members,shared)
@@ -76,8 +92,13 @@ def assign_title(study,group,rules,read_covers=False):
             spelling=next((m.group() for f in group.members
                            if (m:=re.search(re.escape(token),f.path.stem,re.I))),token)
             topics.append(spelling)
-        group.title=" · ".join(topics) or ("강의 자료" if scope else "이름 미정")
-        group.title_note=note or "임시 이름 · 그룹 이름을 직접 정할 수 있어요"
+        if not topics and all(study.source_pages[f.index] for f in group.members) and len({study.source_pages[f.index] for f in group.members})==1:
+            host=group.members[0].host
+            group.title=f"{host} 첨부 자료" if host else "출처별 자료"
+            group.title_note="같은 출처 페이지에서 함께 받은 파일"
+        else:
+            group.title=" · ".join(topics) or "이름 미정"
+            group.title_note="임시 이름 · 그룹 이름을 직접 정할 수 있어요"
 
 def make(study,clusters,constraints):
     groups=[]

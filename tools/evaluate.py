@@ -148,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--folder-mode", choices=("new", "reuse"), default="reuse")
     parser.add_argument("--min-confidence", type=float, default=0.7)
     parser.add_argument("--no-dedupe", action="store_true")
-    parser.add_argument("--no-universal", action="store_true")
+    parser.add_argument("--universal", action="store_true", help="Enable Tier-4 universal category fallback (default OFF).")
     parser.add_argument("--json", action="store_true", dest="as_json")
     args = parser.parse_args(argv)
 
@@ -158,7 +158,7 @@ def main(argv: list[str] | None = None) -> int:
         args.folder_mode,
         args.min_confidence,
         dedupe=not args.no_dedupe,
-        universal=not args.no_universal,
+        universal=args.universal,
     )
     if args.as_json:
         print(json.dumps(result, ensure_ascii=False, indent=2))

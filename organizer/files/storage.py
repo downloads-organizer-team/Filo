@@ -119,10 +119,10 @@ def universal_option():
     try:
         value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
         if isinstance(value, dict):
-            return value.get("universal") is not False
+            return value.get("universal") is True
     except (OSError,ValueError,AttributeError):
         pass
-    return True
+    return False
 
 
 def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,mode=None,group_by=None,

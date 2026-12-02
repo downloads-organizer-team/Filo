@@ -37,11 +37,10 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
     status("후보 묶음 비교 중")
     s.groups=detect(s,provisional,rules,progress)
     refine(s,rules,stop,status,progress);summarize(s)
-    status("그룹별 과목명 확인 중")
-    read_covers=deep if course_covers is None else course_covers
+    status("그룹 이름 정하는 중")
     for group in tracked(s.groups,progress):
         stop()
-        assign_title(s,group,saved,read_covers)
+        assign_title(s,group,saved,False)
         if group.title_kind in {"activity","batch","series"}:
             for file in group.members:
                 if file.state=="1차 추천":file.note=group.title_note

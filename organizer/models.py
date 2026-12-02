@@ -106,6 +106,7 @@ class Study:
     roots: list[Path] = field(default_factory=list)
     rules: Constraints | None = field(default=None,repr=False)
     idf: dict[str,float] = field(default_factory=dict)
+    token_df: dict[str,int] = field(default_factory=dict)
     task_heads: list[str] = field(default_factory=list)
     parents: list[str] = field(default_factory=list)
     source_pages: list[tuple[str,str,str]|None] = field(default_factory=list)

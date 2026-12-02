@@ -1,16 +1,15 @@
 """Complete-link agglomeration with a reciprocal nearest-neighbour chain."""
 from organizer.analysis.confidence import affinity_floor
-from organizer.analysis.course_source import relation
 from organizer.analysis.topics import activity_relation
 
 
 def supported_pair(study,i,j):
-    a,b=study.files[i],study.files[j]
     return (activity_relation(study.activities[i],study.activities[j])==1
             or study.opaque_formats[i] and study.opaque_formats[j]
             or study.task_prefixes[i] and study.task_prefixes[i]==study.task_prefixes[j]
-            or not study.vectors[i].literal.keys().isdisjoint(study.vectors[j].literal)
-            or relation(a,b)==1)
+            or (study.series_ids[i] is not None and study.series_ids[i]==study.series_ids[j])
+            or (study.source_pages[i] and study.source_pages[i]==study.source_pages[j])
+            or not study.vectors[i].literal.keys().isdisjoint(study.vectors[j].literal))
 
 def agglomerate(study,rules,stop,status=lambda text:None,progress=None):
     cutoff=round(100*affinity_floor(study.min_confidence))

@@ -5,9 +5,19 @@ from datetime import datetime
 from urllib.parse import urlsplit
 from organizer.analysis.features import LEXICON, ALIASES, TASK_GENERIC, TASK_SEPARATOR, VERSION, clean, tokenize, task_name, task_prefixes, numbered_series
 from organizer.models import Vector
-from organizer.analysis import course_source
 from organizer.analysis.topics import TAG, activities, activity_relation, bilingual_topics, display, opaque_format
 import re
+
+GENERIC_LANDING_PATHS = frozenset({
+    "", "/", "/mail", "/mail/u/0", "/drive", "/drive/my-drive",
+    "/home", "/feed", "/search", "/downloads", "/index.html",
+})
+KO_PARTICLES = ("의", "은", "는", "이", "가", "을", "를", "과", "와", "에")
+GENERIC_TOPIC_BLOCK = TASK_GENERIC | {
+    "setup", "installer", "install", "x64", "x86", "win64", "arm64",
+    "학기", "학년도", "테스트", "test", "명단", "고사", "중간고사", "기말고사",
+    "예상문제", "모듈", "유형", "coding", "solve", "result", "backup",
+}
 
 NEIGHBORS={}
 for context,words in LEXICON.items():
@@ -42,12 +52,17 @@ def fuse(lex,sem,char):
     return 1-(1-.92*lex)*(1-.88*sqrt(sem))*(1-.43*char**2)
 
 def source_page_key(url):
-    """Keep query identifiers: /project?id=A and /project?id=B are not one page."""
+    """Keep query identifiers and reject bare generic landing pages without container IDs."""
     if not url:return None
     try:
         page=urlsplit(url)
-        if page.scheme=="https" and page.hostname and not page.username and page.path.strip("/"):
-            return page.netloc.casefold(),page.path.rstrip("/"),page.query
+        if page.scheme in ("http","https") and page.hostname and not page.username:
+            norm_path = page.path.rstrip("/")
+            if not norm_path and not page.query:
+                return None
+            if norm_path.casefold() in GENERIC_LANDING_PATHS and not page.query:
+                return None
+            return page.netloc.casefold(), norm_path, page.query
     except ValueError:
         pass
 
@@ -79,15 +94,26 @@ def compare(s,i,j,details=False):
     if variant and not (same_dir or timing or source_page):task=False
     if task:base+=(1-base)*(.68 if variant else .55)
     version=bool((a.versions or b.versions) and a.normalized==b.normalized and s.vectors[i].literal)
-    context=.035*seq+.045*same_dir+.03*timing+.018*host+.012*bool(host and a.download.directory and a.download.directory==b.download.directory)+.02*bool(s.role_sets[i]&s.role_sets[j])+.08*version+.05*source_page
-    # A cited publication year alone says nothing about the term of a course.
-    different_term = a.academic_year and b.academic_year and a.academic_year!=b.academic_year
+    shared_literal = s.vectors[i].literal.keys() & s.vectors[j].literal.keys()
+    n_files = max(1, len(s.files))
+    has_rare_topic = lex >= 0.35 and any(
+        w not in GENERIC_TOPIC_BLOCK and 2 <= s.token_df.get(w, 0) and (s.token_df.get(w, 0) / n_files) <= 0.15
+        for w in shared_literal
+    )
+    if has_rare_topic and (same_dir or source_page or timing or seq or a.ext == b.ext):
+        base = max(base, 0.54 + 0.30 * lex)
+    context=.06*seq+.045*same_dir+.04*timing+.02*host+.015*bool(host and a.download.directory and a.download.directory==b.download.directory)+.02*bool(s.role_sets[i]&s.role_sets[j])+.12*version+.14*source_page
     different_edition = a.year and b.year and a.year!=b.year and a.normalized==b.normalized
-    if different_edition and not different_term:base*=.55
+    if different_edition:base*=.55
     score=base+(1-base)*context
+    if source_page:
+        if lex > 0 or char >= 0.35 or task or version:
+            score = max(score, base + (1 - base) * 0.48)
+        elif (not s.vectors[i].literal and not s.vectors[j].literal
+              and a.created and b.created and abs(a.created - b.created) <= 600):
+            score = max(score, 0.78)
     if s.bilingual_topics[i] and s.bilingual_topics[i]==s.bilingual_topics[j] and not (a.year and b.year and a.year!=b.year):
         score=max(score,.92)
-    scope=course_source.relation(a,b)
     activity=activity_relation(s.activities[i],s.activities[j])
     series=s.series_ids[i] is not None and s.series_ids[i]==s.series_ids[j]
     if series:
@@ -102,18 +128,31 @@ def compare(s,i,j,details=False):
         batch=bool(s.opaque_formats[i] and s.opaque_formats[i][1]>=16 and s.opaque_formats[i]==s.opaque_formats[j]
                    and a.ext==b.ext and a.path.parent==b.path.parent and (close_downloads or same_origin_creation))
         score=.82 if batch else 0.
-    if scope==1:
-        inferred=a.course_scope and a.course_scope[0][-1]=="attachment"
-        score=score+(1-score)*(.26 if inferred else .76)
-    elif scope==-1:score=min(score,.45)
-    if activity<0 or (task_conflict(s,i,j) and scope!=1):score=min(score,.45)
-    if different_term:score*=.55
-    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,version=version,course=scope,task=task,activity=activity==1,batch=batch)
+    if activity<0 or task_conflict(s,i,j):score=min(score,.45)
+    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,version=version,course=0,task=task,activity=activity==1,batch=batch)
     return round(100*score)
 
+def _normalize_particles(files):
+    vocab = {w for f in files for w in f.tokens if len(w) >= 2}
+    for f in files:
+        if not f.tokens:
+            continue
+        updated = []
+        changed = False
+        for w in f.tokens:
+            if len(w) >= 3 and re.fullmatch("[가-힣]+", w) and w.endswith(KO_PARTICLES) and w[:-1] in vocab:
+                updated.append(w[:-1])
+                changed = True
+            else:
+                updated.append(w)
+        if changed:
+            f.tokens = tuple(dict.fromkeys(updated))
+            f.normalized = " ".join(f.tokens)
+
 def prepare(study):
-    course_source.prepare(study.files)
-    study.series_ids=numbered_series(study.files)
+    _normalize_particles(study.files)
+    study.source_pages=[source_page_key(f.download.source_page) for f in study.files]
+    study.series_ids=numbered_series(study.files,study.source_pages)
     study.activities=activities(study.files)
     study.bilingual_topics=bilingual_topics(study.files)
     study.opaque_formats=[opaque_format(f.path.stem) for f in study.files]
@@ -127,7 +166,6 @@ def prepare(study):
     study.task_heads=[TASK_SEPARATOR.split(VERSION.sub("",clean(f.path.stem)),maxsplit=1)[0].strip() for f in study.files]
     study.parents=[os.path.normcase(os.path.abspath(f.path.parent)) if clean(f.path.parent.name) not in
                    TASK_GENERIC|{"공용","inbox"} else "" for f in study.files]
-    study.source_pages=[source_page_key(f.download.source_page) for f in study.files]
     study.role_sets=[frozenset(f.roles) for f in study.files]
     study.download_times=[]
     for f in study.files:
@@ -137,6 +175,7 @@ def prepare(study):
         except (ValueError,OverflowError,OSError):
             study.download_times.append(None)
     df=Counter(w for f in study.files for w in set(f.tokens))
+    study.token_df=dict(df)
     study.idf={w:1+log((len(study.files)+1)/(n+1)) for w,n in df.items()}
     study.vectors=[]
     for f,fmt in zip(study.files,study.opaque_formats):
@@ -158,9 +197,8 @@ def content_vector(study,text):
 
 def refined(study,i,j):
     base=study.primary[i][j]/100
-    scope=course_source.relation(study.files[i],study.files[j])
-    if (scope==-1 or activity_relation(study.activities[i],study.activities[j])<0
-            or study.opaque_formats[i] or study.opaque_formats[j] or (task_conflict(study,i,j) and scope!=1)):
+    if (activity_relation(study.activities[i],study.activities[j])<0
+            or study.opaque_formats[i] or study.opaque_formats[j] or task_conflict(study,i,j)):
         return study.primary[i][j]
     values=[]
     for changed,other in ((i,j),(j,i)):

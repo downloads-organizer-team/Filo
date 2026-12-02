@@ -145,39 +145,18 @@ class CampusTests(unittest.TestCase):
         self.assertEqual(files[course[0]].sequence,"chap.0")
         self.assertNotIn("chap",files[course[0]].tokens)
         for name in course+other:
-            cid=111 if name in course else 222
-            feedback.record_download(files[name].uid,DownloadContext(f"https://lms.example/courses/{cid}/files","lms.example"))
+            page="https://docs.example/workspace/devops" if name in course else "https://docs.example/workspace/finance"
+            feedback.record_download(files[name].uid,DownloadContext(page+"/file","docs.example",source_page=page))
         with patch("organizer.analysis.readers.pdf") as read_pdf:
-            s=engine.analyze(self.root,deep=True,course_covers=False)
-            files={f.name:f for f in s.files}
-            g=files[course[0]].group
-            self.assertEqual({f.name for f in g.members},set(course))
-            self.assertEqual(set(g.title.split(" · ")),{"DevOps","Git"})
+            s=engine.analyze(self.root,deep=True)
             read_pdf.assert_not_called()
-            read_pdf.return_value="열린 소프트웨어 설계\nChapter 0. 강의 소개"
-            title,source=readers.course_cover(g.members)
-            self.assertIn(course[0],source)
-            self.assertEqual(title,"열린 소프트웨어 설계")
-            read_pdf.assert_called_once_with(files[course[0]].path,cover_only=True)
-            read_pdf.reset_mock()
-            auto,automatic_files=self.run_app(True)
-            self.assertEqual(automatic_files[course[0]].group.title,title)
-            self.assertEqual(automatic_files[course[0]].group.title_kind,"cover")
-            self.assertEqual(auto.matrix,s.matrix)
-            read_pdf.assert_called_once_with(files[course[0]].path,cover_only=True)
-            feedback.set_course_title(s,g,title)
-        s,files=self.run_app()
-        self.assertEqual(files[course[1]].group.title,title)
-        self.assertNotEqual(files[other[0]].group.title,title)
+        files={f.name:f for f in s.files}
+        # Distinct topics stay separated by source page and filename, without cover reading.
+        self.assertLess(s.primary[files[course[1]].index][files[other[0]].index],60)
+        self.assertIsNotNone(files[other[0]].group)
+        self.assertEqual({f.name for f in files[other[0]].group.members},set(other))
+        self.assertIsNot(files[course[1]].group,files[other[0]].group)
         self.assertFalse(s.rules.rules.pins)
-        for name in course:(self.root/name).unlink()
-        for i in (3,4,5):
-            name=f"chap.{i} 수업자료.pdf"
-            (self.root/name).write_bytes(name.encode())
-            s,files=self.run_app()
-            feedback.record_download(files[name].uid,DownloadContext("https://lms.example/courses/111/files","lms.example"))
-        s,files=self.run_app()
-        self.assertEqual(files["chap.3 수업자료.pdf"].group.title,title)
 
     def test_course_title_sources_and_ambiguous_covers(self):
         from organizer.models import DownloadContext
@@ -205,31 +184,17 @@ class CampusTests(unittest.TestCase):
         self.assertEqual(readers.title_from_cover("Professor Kim\n이름"),"")
         self.assertEqual(find_title([file("샘플 1주차.md"),file("샘플 1주차(1).md")],False)[2],"topic")
 
-    def test_first_week_slide_names_group_and_folder_without_feedback(self):
-        from organizer.models import DownloadContext
+    def test_first_week_slide_does_not_read_lms_covers_automatically(self):
         self.root=storage.HOME/"PPTX";self.root.mkdir()
         first=self.root/"1주 1차시내용_0206.pptx"
         write_slide_fixture(first,[(None,3000,[["도시","의"],["리듬"]]),
                                    (None,1600,[["도시대학교"],["교수 김선우"]])])
         for week,session in [(1,2),(1,3),(2,1),(2,2),(2,3)]:
             (self.root/f"{week}주{session}차시내용.pptx").write_bytes(bytes([week,session]))
-        for f in self.run_app()[0].files:
-            feedback.record_download(f.uid,DownloadContext(f"https://lms.example/courses/731/files/{f.index}","lms.example"))
-        # No membership refinement or prior course names; only the cover switch is on.
         with patch("organizer.analysis.readers.pptx_course_title",wraps=readers.pptx_course_title) as read_slide:
-            base=engine.analyze(self.root,deep=False,course_covers=False)
-            read_slide.assert_not_called()
             s=engine.analyze(self.root,deep=False,course_covers=True)
-            read_slide.assert_called_once_with(first,intro=False)
-        group=next(f.group for f in s.files if f.path==first)
-        self.assertEqual((len(group.members),group.title,group.title_kind),(6,"도시의 리듬","cover"))
-        self.assertEqual(s.matrix,base.matrix)
-        self.assertNotIn("차시내용",base.groups[0].title)
-        self.assertIn(first.name+" · 첫 슬라이드",group.title_note)
-        self.assertEqual([f.path for f in s.files if f.course_cover_checked],[first])
-        plan=storage.plan_group_folders(s,group)
-        self.assertEqual(len(plan),6)
-        self.assertEqual({item.target.parent for item in plan},{self.root/"도시의 리듬"})
+            read_slide.assert_not_called()
+        self.assertTrue(all(not f.course_cover_checked for f in s.files))
 
     def test_slide_title_needs_cover_evidence(self):
         first=self.root/"1주1차시.pptx"
@@ -338,59 +303,34 @@ class CampusTests(unittest.TestCase):
         c.download.url="https://elsewhere.example/download?course_id=83"
         prepare([a,b,c]);self.assertEqual(relation(a,b),1);self.assertEqual(relation(a,c),0)
 
-    def test_distinct_lecture_sources_separate_overlapping_sequences(self):
+    def test_distinct_source_pages_separate_overlapping_sequences(self):
         from organizer.models import DownloadContext
-        self.root=storage.HOME/"강의";self.root.mkdir()
-        names=("lec01_introduction.pdf","lec02_history.pdf","lec03_discussion.pdf",
-               "week01_introduction.pdf","week02_history.pdf","week03_discussion.pdf")
+        self.root=storage.HOME/"시리즈";self.root.mkdir()
+        names=("alpha_01_intro.pdf","alpha_02_design.pdf","alpha_03_review.pdf",
+               "beta_01_intro.pdf","beta_02_design.pdf","beta_03_review.pdf")
         for name in names:(self.root/name).write_bytes(name.encode())
         s,f=self.run_app()
         for i,name in enumerate(names):
-            course=23 if i<3 else 42
-            feedback.record_download(f[name].uid,DownloadContext(f"https://lms.example/courses/{course}/files/{i}","lms.example"))
+            page="https://workspace.example/docs/alpha" if i<3 else "https://workspace.example/docs/beta"
+            feedback.record_download(f[name].uid,DownloadContext(page+"/file","workspace.example",source_page=page))
         s,f=self.run_app(True)
         self.assertEqual({frozenset(x.name for x in g.members) for g in s.groups},{frozenset(names[:3]),frozenset(names[3:])})
-        self.assertFalse(s.attempted)
 
-        a,b=f[names[0]],f[names[3]]
-        with self.assertRaises(feedback.CourseConflict):
-            feedback.save_edit(s,relation=(a,b,"must"))
-        with self.assertRaises(feedback.CourseConflict):
-            feedback.merge(s,a.group,b.group)
-        after=feedback.load(s.files)
-        self.assertEqual(after.revision,s.revision)
-        self.assertFalse(after.relations or after.pins or after.names)
-        feedback.save_edit(s,relation=(a,b,"must"),allow_cross_course=True)
-        s=engine.discover_relations(self.root,deep=True);f={x.name:x for x in s.files};a,b=f[a.name],f[b.name]
-        self.assertIs(a.group,b.group)
-        self.assertEqual((a.group.title_kind,a.group.title),("conflict","과목명 확인 필요"))
-        self.assertIsNone(a.confidence)
-        self.assertIsNone(a.group.confidence)
-        feedback.save_edit(s,relation=(a,b,"clear"))
-        s,f=self.run_app(True)
-        self.assertEqual({frozenset(x.name for x in g.members) for g in s.groups},{frozenset(names[:3]),frozenset(names[3:])})
-        self.assertTrue(all(m.confidence is not None for g in s.groups for m in g.members))
-
-    def test_browser_download_record_joins_real_file_and_names_group(self):
+    def test_browser_download_record_joins_real_file_metadata(self):
         from contextlib import closing
         from datetime import datetime, timezone
         import sqlite3
         from organizer.browser import capture_host
-        from organizer.models import DownloadContext
-        from organizer.analysis.course_titles import find_title
         self.root=storage.HOME/"download";self.root.mkdir()
         names=("week01_고지도.pdf","week02_지명.pptx","week03_지도.pdf")
         for name in names:(self.root/name).write_bytes(name.encode())
         s,files=self.run_app()
         a=files[names[0]]
-        # Existing installations use five fields of metadata plus the UID.
         db_path=storage.HOME/"feedback.sqlite3"
         with closing(sqlite3.connect(db_path)) as db:
             db.execute("ALTER TABLE downloads DROP COLUMN course_name")
-        for f in files.values():
-            feedback.record_download(f.uid,DownloadContext("https://clc.chosun.ac.kr/courses/923/files","clc.chosun.ac.kr"))
         msg=dict(type="download",pageOrigin=capture_host.ORIGIN,path=str(a.path),
-                 endTime=datetime.now(timezone.utc).isoformat(),size=a.size,pageTitle="1주차 자료 | e-Class",courseName="지도와 도시")
+                 endTime=datetime.now(timezone.utc).isoformat(),size=a.size,pageTitle="1주차 자료 | 포털",courseName="")
         with patch.object(storage,"downloads_folder",return_value=self.root):
             self.assertTrue(capture_host.capture(msg)["ok"])
             self.assertTrue(capture_host.capture(msg)["ok"])
@@ -398,15 +338,8 @@ class CampusTests(unittest.TestCase):
             self.assertTrue(capture_host.capture(dict(msg,size=a.size+1))["skip"])
             self.assertTrue(capture_host.capture(dict(msg,pageOrigin="https://other.invalid"))["skip"])
         s,files=self.run_app()
-        a,b=files[names[0]],files[names[1]]
-        self.assertEqual((a.download.course_name,a.download.page_title,a.host),("지도와 도시","1주차 자료 | e-Class","clc.chosun.ac.kr"))
-        self.assertIs(a.group,b.group)
-        self.assertEqual((a.group.title,a.group.title_kind),("지도와 도시","lms"))
-        self.assertEqual({p.target.parent.name for p in storage.plan_group_folders(s,a.group)},{"지도와 도시"})
-        b.download.course_name="다른 강좌"
-        self.assertEqual(find_title([a,b],False)[2],"conflict")
-        a.download.course_name=""
-        self.assertNotEqual(find_title([a],False)[2],"lms")
+        a=files[names[0]]
+        self.assertEqual((a.download.page_title,a.host),("1주차 자료 | 포털","clc.chosun.ac.kr"))
 
     def test_projects_without_school_or_extension(self):
         self.root=storage.HOME/"받은 파일";self.root.mkdir()
@@ -420,44 +353,33 @@ class CampusTests(unittest.TestCase):
         self.assertTrue(all(files[n].group is None for n in noise))
         self.assertEqual({row.target.parent.name for row in storage.plan_group_folders(study)},{"별빛전시","제주여행"})
 
-    def test_other_lms_course_records_without_school_dictionary(self):
+    def test_generic_source_pages_group_nameless_attachments_by_origin(self):
         from datetime import datetime,timezone
         from organizer.browser.capture_host import capture
-        from organizer.analysis.course_source import hint
-        self.root=storage.HOME/"외부 강좌";self.root.mkdir()
+        self.root=storage.HOME/"외부 출처";self.root.mkdir()
         names=("01.pdf","02.txt","03.pptx","04.pdf","05.txt","06.pptx")
         for name in names:(self.root/name).write_bytes(name.encode())
-        for u,expected in [("https://campus.example.edu/courses/83/files/5","83"),
-                           ("https://campus.example.edu/course/view.php?id=72","72")]:
-            self.assertEqual(hint(u)[1],expected)
-        self.assertIsNone(hint("https://campus.example.edu/mod/resource/view.php?id=72"))
-        origin="https://learning.example.edu"
+        origin="https://workspace.example.org"
         now=datetime.now(timezone.utc).isoformat()
         with patch.object(storage,"downloads_folder",return_value=self.root):
             for i,name in enumerate(names):
-                course="도시 경관 읽기" if i<3 else "소리의 역사"
+                page=f"{origin}/boards/a" if i<3 else f"{origin}/boards/b"
                 msg=dict(type="download",path=str(self.root/name),size=(self.root/name).stat().st_size,endTime=now,
-                         pageOrigin=origin,pageTitle="자료실",courseName=course,courseId="")
+                         pageOrigin=origin,pageTitle="자료실",pageUrl=page,courseName="",courseId="")
                 if i==0:
                     self.assertTrue(capture(msg)["skip"])
                     self.assertTrue(capture(dict(type="enable-site",pageOrigin=origin))["ok"])
                 self.assertTrue(capture(msg)["ok"])
         study,_=self.run_app(True)
-        self.assertEqual({g.title:frozenset(f.name for f in g.members) for g in study.groups},
-                         {"도시 경관 읽기":set(names[:3]),"소리의 역사":set(names[3:])})
-        self.assertEqual({g.title_kind for g in study.groups},{"lms"})
+        self.assertEqual({frozenset(f.name for f in g.members) for g in study.groups},
+                         {frozenset(names[:3]),frozenset(names[3:])})
 
-    def test_course_conflict_through_unlabelled_file(self):
-        from organizer.models import DownloadContext
+    def test_manual_must_relation_links_unlabelled_file_without_lms_block(self):
         s,files=self.run_app()
         a,b,c=(files[name] for name in ("DNS_실습.pptx","01.txt","02_탄수화물.pdf"))
-        for f,course in ((a,1),(c,2)):
-            feedback.record_download(f.uid,DownloadContext(f"https://school.example/courses/{course}/files"))
-        s,files=self.run_app()
         feedback.save_edit(s,relation=(files[a.name],files[b.name],"must"))
         s,files=self.run_app()
-        with self.assertRaises(feedback.CourseConflict):
-            feedback.save_edit(s,relation=(files[b.name],files[c.name],"must"))
-        self.assertEqual(len(feedback.load(s.files).relations),1)
+        feedback.save_edit(s,relation=(files[b.name],files[c.name],"must"))
+        self.assertEqual(len(feedback.load(s.files).relations),2)
 
 if __name__=="__main__":unittest.main()

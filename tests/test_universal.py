@@ -27,11 +27,11 @@ class UniversalCategoryTests(unittest.TestCase):
         p.write_bytes(data if data is not None else name.encode("utf-8"))
         return p
 
-    def test_universal_default_on_and_persists(self):
-        self.assertTrue(Desktop().options()["universal"])
-        self.write(self.root, "one.pdf")
-        self.app.scan(dict(roots=[str(self.root)], deep=False, covers=False, universal=False))
+    def test_universal_default_off_and_persists(self):
         self.assertFalse(Desktop().options()["universal"])
+        self.write(self.root, "one.pdf")
+        self.app.scan(dict(roots=[str(self.root)], deep=False, covers=False, universal=True))
+        self.assertTrue(Desktop().options()["universal"])
 
     def test_multi_root_keeps_category_folders_under_each_source_root(self):
         for n in ("setupA.exe", "setupB.msi", "setupC.exe"):

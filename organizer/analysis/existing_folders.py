@@ -8,7 +8,6 @@ import os
 import re
 import stat
 
-from organizer.analysis.course_source import relation as course_relation
 from organizer.analysis.features import GENERIC, ROLES, SERIES, TASK_GENERIC, VERSION, YEAR, task_name, tokenize, zone_transfer
 from organizer.models import Group
 from organizer.analysis.similarity import dot, source_page_key, vector
@@ -270,7 +269,7 @@ def recommend(study, stop, status=lambda text:None, progress=None):
         if groups:
             group=groups[0]
             if group.title_kind=="manual" or any(
-                    not study.rules.allowed(f.index,m.index) or course_relation(f,m)<0
+                    not study.rules.allowed(f.index,m.index)
                     or activity_relation(study.activities[f.index],study.activities[m.index])<0
                     for m in group.members):
                 continue
