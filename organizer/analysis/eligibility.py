@@ -8,6 +8,7 @@ from organizer.files.scanner import file_uid
 
 
 MIN_UNIQUE = 3
+COPY_MARKER = re.compile(r"(?:\s*\(\d+\)|\s*-\s*(?:복사본|copy)(?:\s*\(\d+\))?)$", re.I)
 
 
 def minimum_reason(count):
@@ -44,9 +45,15 @@ def identify_files(files, stop, progress=None):
     done = 0
     if progress:
         progress(0, total)
-    # Prefer the unnumbered original, then the path, independently of scan order.
+    # Prefer unnumbered/non-copy originals, then older modified time, shorter name, and path.
     def order(f):
-        return (bool(re.search(r"\s*\(\d+\)$", f.path.stem)), str(f.path).casefold(), str(f.path))
+        return (
+            bool(COPY_MARKER.search(f.path.stem)),
+            f.modified,
+            len(f.name),
+            str(f.path).casefold(),
+            str(f.path),
+        )
 
     def on_chunk(size):
         nonlocal read_bytes
@@ -70,6 +77,7 @@ def identify_files(files, stop, progress=None):
                 check_source(f)
                 rep = representatives.setdefault((f.size, f.digest), f)
                 if rep is not f:
+                    f.duplicate_of = rep
                     f.hold_reason = "동일 내용의 사본 · 대표 파일 " + str(rep.path)
         except InterruptedError:
             raise

@@ -30,7 +30,7 @@ class ReviewTests(unittest.TestCase):
         return paths
 
     def scan(self,**kw):
-        return self.app.scan(dict(deep=False,covers=False,folderMode="new",**kw))
+        return self.app.scan(dict(deep=False,covers=False,folderMode="new",dedupe=False,**kw))
 
     def move(self):
         self.scan()
@@ -76,7 +76,7 @@ class ReviewTests(unittest.TestCase):
         self.app.execute(self.app.preview({"kind":"undo"}))
         self.assertEqual({p.name for p in self.inbox.iterdir()},set(names))
         (self.inbox/"EXE").mkdir()
-        reused=self.app.scan(dict(groupBy="extension",folderMode="reuse"))
+        reused=self.app.scan(dict(groupBy="extension",folderMode="reuse",dedupe=False))
         rows=[r for r in reused["layout"] if Path(r["target"]).parent==self.inbox/"EXE"]
         self.assertEqual(len(rows),1)
         self.assertFalse(rows[0]["skip"])

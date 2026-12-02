@@ -35,6 +35,6 @@ def refine(study,rules,stop,status=lambda text:None,progress=None):
 
 def summarize(study):
     for g in study.groups:
-        g.cohesion=cohesion(study.matrix,g.members)
+        g.cohesion=0 if (g.title_kind in {"duplicate","category","extension"} or not study.matrix) else cohesion(study.matrix,g.members)
         scores=[f.confidence for f in g.members if f.confidence is not None]
         g.confidence=sum(scores)/len(scores) if scores else None

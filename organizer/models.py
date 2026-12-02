@@ -63,6 +63,7 @@ class File:
     course_cover_checked: bool = False
     digest: str = ""
     hold_reason: str = ""
+    duplicate_of: File | None = None
     @property
     def name(self): return self.path.name
     @property
@@ -115,6 +116,8 @@ class Study:
     min_confidence: float = 0.7
     folder_mode: str = "new"
     group_by: str = "related"
+    dedupe: bool = False
+    dedupe_method: str = "trash"
 
 
 class ScanOptions(TypedDict):
@@ -125,6 +128,8 @@ class ScanOptions(TypedDict):
     roots: list[str]
     minConfidence: float
     folderMode: str
+    dedupe: bool
+    dedupeMethod: str
 
 
 class FileRow(TypedDict):
@@ -148,6 +153,7 @@ class GroupRow(TypedDict):
     note: str
     confidence: float | None
     count: int
+    kind: str
 
 
 class ScanResult(TypedDict):
@@ -171,6 +177,7 @@ class MoveRow(TypedDict):
     source: str
     target: str
     skip: str
+    action: str
 
 
 class MovePreview(TypedDict):
@@ -194,4 +201,6 @@ class HistoryEvent(TypedDict):
     moved: int
     undone: int
     pending: int
+    trashed: int
+    deleted: int
     files: list[str]

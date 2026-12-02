@@ -7,7 +7,7 @@ const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-act
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="";
 let selected=new Set(),busy=false,scanBusy=false,renderId=0,toastTimer,dialogAction=null;
-let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7};
+let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash"};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -88,7 +88,12 @@ async function scan(newOptions=options,openReview=true){
     folderBranches=new Map();
     const destinations=new Map();
     for(const row of data.layout){
-      const gid=files.get(row.id).group,path=parentPath(row.target).toLowerCase();
+      const gid=files.get(row.id).group;
+      if(row.mode==="trash"||row.mode==="delete"){
+        folderBranches.set(gid,gid);
+        continue;
+      }
+      const path=parentPath(row.target).toLowerCase();
       if(!destinations.has(path))destinations.set(path,gid);
       folderBranches.set(gid,destinations.get(path));
     }
@@ -149,22 +154,35 @@ async function sourcesDialog(){
     '<p class="muted choice-note" id="folder-help"></p>'+
     segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
     '<p class="muted choice-note" id="min-description"></p>'+
-    '<details class="setup-section"><summary>추가 분석 옵션</summary>'+deepOptions.map(([k,t])=>'<label class="setting">'+t+'<input type="checkbox" id="opt-'+k+'" '+(sourceDraft[k]?"checked":"")+'></label>').join("")+btn("bridge","브라우저 출처 연결","plugs-connected")+'</details>',
+    '<details class="setup-section"><summary>추가 분석 옵션</summary>'+
+      '<div id="related-extra-options">'+
+        deepOptions.map(([k,t])=>'<label class="setting">'+t+'<input type="checkbox" id="opt-'+k+'" '+(sourceDraft[k]?"checked":"")+'></label>').join("")+
+        btn("bridge","브라우저 출처 연결","plugs-connected")+
+      '</div>'+
+      '<div class="dedupe-options">'+
+        '<label class="setting">같은 내용의 중복 파일 정리<input type="checkbox" id="opt-dedupe" '+(sourceDraft.dedupe!==false?"checked":"")+'></label>'+
+        '<div id="dedupe-method-wrap">'+segments("dedupe-method","중복 파일 처리 방식",[["trash","휴지통으로 이동","trash"],["delete","영구 삭제","warning"]],sourceDraft.dedupeMethod||"trash")+'</div>'+
+      '</div>'+
+    '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
       const draft={...sourceDraft,groupBy:$('[name="group-by"]:checked').value,folderMode:$('[name="folder-mode"]:checked').value,
-        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:$("#opt-covers").checked};
+        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:$("#opt-covers").checked,
+        dedupe:$("#opt-dedupe").checked,dedupeMethod:$('[name="dedupe-method"]:checked').value};
       close();return scan(draft);
     });
   function describe(){
     const byExtension=$('[name="group-by"]:checked').value==="extension";
     $("#min-confidence").hidden=byExtension;$("#min-description").hidden=byExtension;
-    $("#opt-deep").closest("details").hidden=byExtension;
+    $("#related-extra-options").hidden=byExtension;
+    const dedupeOn=$("#opt-dedupe").checked;
+    $("#dedupe-method-wrap").classList.toggle("disabled",!dedupeOn);
+    document.querySelectorAll('[name="dedupe-method"]').forEach(el=>{el.disabled=!dedupeOn;});
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
     $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 다운로드 단서로 같은 작업에 쓰인 파일을 찾습니다.";
     $("#folder-help").textContent=$('[name="folder-mode"]:checked').value==="reuse"
       ?"이름이나 안에 있는 파일이 잘 맞으면 기존 폴더에 추가합니다.":"선택한 파일끼리 새 폴더를 만듭니다.";
   }
-  for(const id of ["#group-by","#min-confidence","#folder-mode"])$(id).onchange=describe;
+  for(const id of ["#group-by","#min-confidence","#folder-mode","#opt-dedupe"])$(id).onchange=describe;
   describe();renderSources();
 }
 async function addSource(){
@@ -325,13 +343,16 @@ function reviewIcon(ext){
 }
 function fileBranch(f){
   const move=layout.get(f.id)||originalLayout.get(f.id);
+  const isDup=move&&(move.mode==="trash"||move.mode==="delete");
   const reason=!move?f.note:!selected.has(f.id)?"선택 제외":move.skip;
   const destination=move?move.target:"원래 위치 유지";
+  const repName=destination.split(/[\\/]/).pop()||destination;
+  const targetText=reason||(isDup?"대표: "+repName:parentPath(destination));
   return '<div class="branch-file"><input type="checkbox" data-check="'+f.id+'" aria-label="'+esc(f.name)+' 선택" '+(selected.has(f.id)?"checked":"")+'>'+
     '<button class="search-name" data-entry="file" data-id="'+f.id+'" aria-label="'+esc(f.name)+' 파일 열기">'+reviewIcon(f.ext)+'<span class="entry-text" title="'+esc(f.name)+'">'+esc(f.name)+'</span></button>'+
     '<span class="review-path" title="'+esc(f.path)+'">'+esc(parentPath(f.path))+'</span>'+
-    '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([destination,reason].filter(Boolean).join("\n"))+'">'+
-    esc(reason||parentPath(destination))+'</span><button class="entry-info" data-file="'+f.id+'" title="경로와 추천 근거" aria-label="'+esc(f.name)+' 정보">'+icon("info")+'</button></div>';
+    '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([isDup?"대표 파일: "+destination:destination,reason].filter(Boolean).join("\n"))+'">'+
+    esc(targetText)+'</span><button class="entry-info" data-file="'+f.id+'" title="경로와 추천 근거" aria-label="'+esc(f.name)+' 정보">'+icon("info")+'</button></div>';
 }
 function branchReason(contributing){
   const clues=[
@@ -366,21 +387,25 @@ function paintTree(){
     const members=branches.get(id);
     if(!members)continue;
     const g=groups.get(id), node=document.createElement("details");
+    const isDup=g?.kind==="duplicate";
     node.dataset.tree=id;node.open=expanded.has(id);
     const plannedMember=members.find(f=>layout.has(f.id));
     const destination=plannedMember?layout.get(plannedMember.id):originalLayout.get(members[0].id);
-    const folderPath=destination?parentPath(destination.target):"";
+    const folderPath=isDup?"":destination?parentPath(destination.target):"";
     const count=members.filter(f=>layout.has(f.id)&&selected.has(f.id)&&!layout.get(f.id).skip).length;
-    const folderTitle=destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
-    const kind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
+    const folderTitle=isDup?g.title:destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
+    const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
     const kindOfEntry=destination?.mode==="existing"?"folder":"proposal";
-    const nameControl=g?'<button class="entry-title" data-entry="'+kindOfEntry+'" data-id="'+esc(id)+'"><strong class="entry-text">'+esc(folderTitle)+'</strong></button>':'<strong>미분류</strong>';
+    const nameControl=isDup?'<strong>'+esc(folderTitle)+'</strong>':g?'<button class="entry-title" data-entry="'+kindOfEntry+'" data-id="'+esc(id)+'"><strong class="entry-text">'+esc(folderTitle)+'</strong></button>':'<strong>미분류</strong>';
     const checkbox=g?'<input type="checkbox" data-folder-check="'+esc(id)+'" aria-label="'+esc(folderTitle)+' 폴더 선택">':"";
-    const location=g?'<span class="folder-location">'+esc(folderPath)+'</span>':"";
-    node.innerHTML='<summary><span class="disclosure-hit" aria-hidden="true"></span>'+checkbox+(g?'<i class="result-folder" aria-hidden="true"></i>':icon("tray"))+
-      nameControl+'<small>'+kind+'</small>'+location+'<b>'+(g?(layoutReady?"이동 "+count+" / "+members.length:"확인 중"):members.length+"개")+'</b></summary><div class="tree-children"></div>';
+    const dupAction=destination?.mode==="delete"?"영구 삭제":"휴지통으로 이동";
+    const location=isDup?'<span class="folder-location">'+esc(dupAction)+'</span>':g?'<span class="folder-location">'+esc(folderPath)+'</span>':"";
+    const leadIcon=isDup?icon("copy"):g?'<i class="result-folder" aria-hidden="true"></i>':icon("tray");
+    const countLabel=isDup?(layoutReady?"정리 "+count+" / "+members.length:"확인 중"):(g?(layoutReady?"이동 "+count+" / "+members.length:"확인 중"):members.length+"개");
+    node.innerHTML='<summary><span class="disclosure-hit" aria-hidden="true"></span>'+checkbox+leadIcon+
+      nameControl+'<small>'+kind+'</small>'+location+'<b>'+countLabel+'</b></summary><div class="tree-children"></div>';
     if(g){
-      node.querySelector("summary").title=folderPath;
+      node.querySelector("summary").title=isDup?dupAction:folderPath;
       const box=node.querySelector("[data-folder-check]");
       const selectedCount=members.filter(f=>selected.has(f.id)).length;
       box.checked=selectedCount===members.length;
@@ -608,7 +633,7 @@ async function historyDialog(){
 async function historyDetail(batch){
   const version=++searchVersion, records=await call("historyDetail",{batch});
   if(version!==searchVersion)return;
-  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인"};
+  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인",trashed:"휴지통으로 이동됨",deleted:"영구 삭제됨"};
   const body=records.map(r=>'<div class="move-row"><b>'+esc(r.operation==="rename"&&r.status==="moved"?"이름 변경됨":states[r.status]||r.status)+'</b>'+
     infoRows([["원래 경로",r.source],["대상 경로",r.target],["기록 당시 원본",r.recordedSource],["기록 당시 목적지",r.recordedTarget],["사유",r.reason]])+'</div>').join("");
   showDialog("정리 기록 상세","",body,btn("history","이력 목록")+
@@ -672,13 +697,33 @@ async function preview(kind,args={}){
   try{result=await call("preview",{kind,files:targetFiles,...args});}
   finally{setBusy(false);status("");}
   if(!result)return;
-  const rows=result.rows,move=rows.filter(r=>!r.skip),byFolder=new Map();
-  rows.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
+  const rows=result.rows,active=rows.filter(r=>!r.skip);
+  const moveRows=rows.filter(r=>(r.action||"move")==="move");
+  const trashRows=rows.filter(r=>r.action==="trash");
+  const deleteRows=rows.filter(r=>r.action==="delete");
+  const moveActive=moveRows.filter(r=>!r.skip).length;
+  const trashActive=trashRows.filter(r=>!r.skip).length;
+  const deleteActive=deleteRows.filter(r=>!r.skip).length;
+  const skipped=rows.length-active.length;
+  const byFolder=new Map();
+  moveRows.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
   const title=kind==="undo"?"복원 경로 미리보기":"폴더 정리 미리보기";
-  const body=[...byFolder].map(([p,fs])=>'<section class="move-group"><strong>'+icon("folder-notch")+esc(p)+'</strong>'+fs.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["이동할 경로",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>').join("");
-  showDialog(title,move.length+"개 파일 "+(kind==="undo"?"복원 예정":"이동 예정")+(rows.length>move.length?"   ·   "+(rows.length-move.length)+"개 건너뜀":""),
+  const parts=[];
+  if(moveActive)parts.push(moveActive+"개 파일 "+(kind==="undo"?"복원 예정":"이동 예정"));
+  if(trashActive)parts.push("휴지통 이동 "+trashActive+"개");
+  if(deleteActive)parts.push("영구 삭제 "+deleteActive+"개");
+  if(!parts.length)parts.push("0개 파일 "+(kind==="undo"?"복원 예정":"처리 예정"));
+  if(skipped)parts.push(skipped+"개 건너뜀");
+  const warning=deleteActive?'<p class="delete-warning" role="alert">'+icon("warning")+"영구 삭제 "+deleteActive+"개는 되돌릴 수 없습니다.</p>":"";
+  const dupSection=(label,glyph,list)=>list.length?'<section class="move-group"><strong>'+icon(glyph)+esc(label)+'</strong>'+list.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["보존할 대표 파일",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>':"";
+  const body=warning+
+    dupSection("중복 사본 · 휴지통으로 이동","trash",trashRows)+
+    dupSection("중복 사본 · 영구 삭제","warning",deleteRows)+
+    [...byFolder].map(([p,fs])=>'<section class="move-group"><strong>'+icon("folder-notch")+esc(p)+'</strong>'+fs.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["이동할 경로",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>').join("");
+  const submitLabel=kind==="undo"?active.length+"개 파일 복원":(trashActive||deleteActive)?active.length+"개 파일 정리":active.length+"개 파일 이동";
+  showDialog(title,parts.join("   ·   "),
     body||'<p class="empty">처리할 파일이 없습니다.</p>',btn("close","취소")+
-    (kind==="organize"&&move.length?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(move.length?btn("submitDialog",move.length+"개 파일 "+(kind==="undo"?"복원":"이동"),kind==="undo"?"arrow-counter-clockwise":"folder-simple-plus",true):""),
+    (kind==="organize"&&moveActive?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(active.length?btn("submitDialog",submitLabel,kind==="undo"?"arrow-counter-clockwise":"folder-simple-plus",true):""),
     ()=>executePlan(result.token),true);
   const change=$('[data-action="changeMoveParent"]');
   if(change)change.onclick=async()=>{

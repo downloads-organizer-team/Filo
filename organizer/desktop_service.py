@@ -23,6 +23,7 @@ from organizer.search import file_search
 
 def group_reason(group):
     kind=group.title_kind
+    if kind=="duplicate":return group.title_note
     if group.destination_reason and group.destination:
         return group.destination_reason+" · "+group.destination.name
     if kind=="extension":return "확장자 · "+group.members[0].ext.upper()
@@ -63,14 +64,20 @@ class Desktop:
         storage.recover_interrupted()
         _,deep,covers=storage.scan_options()
         minimum,mode=storage.organization_options()
+        dedupe,dedupe_method=storage.dedupe_options()
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
-                           minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option())
+                           minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
+                           dedupe=dedupe,dedupeMethod=dedupe_method)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
         settings=self.options()
         for key in ("deep","covers"):
             if isinstance(args.get(key),bool):settings[key]=args[key]
+        dedupe,dedupe_method=storage.validate_dedupe(
+            args.get("dedupe",settings["dedupe"]),
+            args.get("dedupeMethod",settings["dedupeMethod"]),
+        )
         def check():
             if self.cancel.is_set():raise InterruptedError("분석을 취소했습니다.")
         self.plan=None
@@ -80,17 +87,20 @@ class Desktop:
                                                 args.get("folderMode",settings["folderMode"]))
         group_by=args.get("groupBy",settings["groupBy"])
         if group_by not in ("related","extension"):raise ValueError("묶는 기준을 확인하세요.")
-        settings.update(minConfidence=minimum,folderMode=mode,groupBy=group_by)
+        settings.update(minConfidence=minimum,folderMode=mode,groupBy=group_by,
+                        dedupe=dedupe,dedupeMethod=dedupe_method)
         reporter=ScanProgress(self.status)
         def progress(done,total):
             check()
             reporter.update(done,total)
         study=engine.analyze(settings["roots"][0],False,settings["deep"],check,reporter.stage,progress=progress,
-                             course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,folder_mode=mode,group_by=group_by)
+                             course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,
+                             folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method)
         reporter.stage("정리 목록 준비 중")
         layout=layout_rows(storage.plan_group_folders(study,mode=mode,progress=progress))
         check()
-        storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by)
+        storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
+                                 dedupe=dedupe,dedupe_method=dedupe_method)
         self.study=study
         self.folder_ids={}
         for group in study.groups:
@@ -104,7 +114,7 @@ class Desktop:
                     state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note) for f in study.files]
         groups=[GroupRow(id=g.gid,title=g.title,note=g.title_note,reason=group_reason(g),
                          folderEvidence=g.destination_reason.split(" · ") if g.destination_reason else [],
-                         confidence=g.confidence,count=len(g.members))
+                         confidence=g.confidence,count=len(g.members),kind=g.title_kind)
                 for g in study.groups]
         return ScanResult(root=str(study.root),roots=list(map(str,study.roots)),files=files,groups=groups,options=settings,
                     layout=layout,
@@ -249,9 +259,14 @@ class Desktop:
             indices=set()
             blocked=[]
             for i,r in enumerate(records):
-                if storage.pending(r):
+                if r["status"] in ("trashed","deleted"):
                     reason=storage.restore_reason(r)
-                    rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason))
+                    action="trash" if r["status"]=="trashed" else "delete"
+                    rows.append(MoveRow(name=Path(r["src"]).name,source=r["src"],target=r.get("representative") or r["dst"],skip=reason,action=action))
+                    blocked.append(storage.result_line(dict(r,reason=reason),undoing=True))
+                elif storage.pending(r):
+                    reason=storage.restore_reason(r)
+                    rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason,action="move"))
                     if reason:
                         blocked.append(storage.result_line(dict(r,reason=reason),undoing=True))
                     else:
@@ -268,7 +283,8 @@ class Desktop:
                       for f in self.selected(args)]
             else:raise ValueError("지원하지 않는 작업입니다.")
             plan=storage.confirm_plan(plan)
-            rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip) for p in plan]
+            rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip,
+                          action=p.mode if p.mode in ("trash","delete") else "move") for p in plan]
         self.plan=(token,kind,plan)
         return MovePreview(token=token,rows=rows)
 

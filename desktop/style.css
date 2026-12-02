@@ -207,3 +207,16 @@ dialog{background:var(--surface);width:min(530px,90vw);max-height:84vh;padding:0
 #search-selection{flex:none;display:flex;align-items:baseline;gap:12px;border-top:1px solid var(--line);padding-top:9px;font-size:12px;line-height:1.5}
 #selected-modified{flex:none;color:var(--muted)}
 #selected-path{overflow-wrap:anywhere;min-width:0;max-height:4.5em;overflow:auto;user-select:text}
+.tier-badge{display:inline-flex;align-items:center;padding:1px 7px;border-radius:999px;font-size:11px;font-weight:600;line-height:1.4}
+.tier-duplicate{background:rgba(217,119,6,.16);color:#b45309}
+.tier-category{background:rgba(104,84,213,.14);color:#5b46c7}
+@media (prefers-color-scheme:dark){
+  .tier-duplicate{background:rgba(251,191,36,.18);color:#fbbf24}
+  .tier-category{background:rgba(167,139,250,.18);color:#c4b5fd}
+}
+[data-theme="dark"] .tier-duplicate{background:rgba(251,191,36,.18);color:#fbbf24}
+[data-theme="dark"] .tier-category{background:rgba(167,139,250,.18);color:#c4b5fd}
+.dedupe-options{margin-top:10px;padding-top:10px;border-top:1px solid var(--border,rgba(128,128,128,.2))}
+#dedupe-method-wrap.disabled{opacity:.48;pointer-events:none}
+.delete-warning{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:rgba(220,38,38,.12);color:#b91c1c;font-weight:600;font-size:13px}
+[data-theme="dark"] .delete-warning{background:rgba(248,113,113,.16);color:#fca5a5}

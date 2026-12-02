@@ -97,15 +97,37 @@ def grouping_option():
         return "related"
 
 
-def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,mode=None,group_by=None):
+def validate_dedupe(dedupe, method):
+    if not isinstance(dedupe, bool):
+        raise ValueError("중복 파일 정리 옵션을 확인하세요.")
+    if method not in ("trash", "delete"):
+        raise ValueError("중복 파일 처리 방식은 휴지통 이동 또는 영구 삭제 중에서 선택하세요.")
+    return dedupe, method
+
+
+def dedupe_options():
+    try:
+        value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            return validate_dedupe(value.get("dedupe") is not False, value.get("dedupeMethod", "trash"))
+    except (OSError,ValueError,AttributeError):
+        pass
+    return True, "trash"
+
+
+def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,mode=None,group_by=None,
+                     dedupe=None,dedupe_method=None):
     old_min,old_mode=organization_options()
+    old_dedupe,old_method=dedupe_options()
     try:
         HOME.mkdir(parents=True,exist_ok=True)
         save(HOME/"download-settings.json",dict(recursive=recursive,deep=deep,course_covers=course_covers,
                                                roots=source_roots() if roots is None else list(map(str,roots)),
                                                minConfidence=old_min if minimum is None else minimum,
                                                folderMode=old_mode if mode is None else mode,
-                                               groupBy=group_by or grouping_option()))
+                                               groupBy=group_by or grouping_option(),
+                                               dedupe=old_dedupe if dedupe is None else dedupe,
+                                               dedupeMethod=old_method if dedupe_method is None else dedupe_method))
     except OSError:pass
 
 def sample():
@@ -143,6 +165,55 @@ def relocate(src,dst):
     else:
         os.link(src,dst);src.unlink()
 
+FO_DELETE = 3
+FOF_SILENT = 0x0004
+FOF_NOCONFIRMATION = 0x0010
+FOF_ALLOWUNDO = 0x0040
+FOF_NOERRORUI = 0x0400
+DRIVE_FIXED = 3
+
+
+class SHFILEOPSTRUCTW(ctypes.Structure):
+    _fields_ = [
+        ("hwnd", ctypes.c_void_p),
+        ("wFunc", ctypes.c_uint),
+        ("pFrom", ctypes.c_void_p),
+        ("pTo", ctypes.c_void_p),
+        ("fFlags", ctypes.c_uint16),
+        ("fAnyOperationsAborted", ctypes.c_int),
+        ("hNameMappings", ctypes.c_void_p),
+        ("lpszProgressTitle", ctypes.c_void_p),
+    ]
+
+
+def is_fixed_drive(path: Path) -> bool:
+    if os.name != "nt":
+        return False
+    drive = os.path.splitdrive(os.path.abspath(str(path)))[0]
+    if not drive:
+        return False
+    return ctypes.windll.kernel32.GetDriveTypeW(drive + "\\") == DRIVE_FIXED
+
+
+def send_to_trash(path: Path):
+    if not is_fixed_drive(path):
+        raise OSError("휴지통을 쓸 수 없는 드라이브입니다.")
+    abs_path = os.path.abspath(str(path))
+    buf = ctypes.create_unicode_buffer(abs_path + "\0")
+    op = SHFILEOPSTRUCTW()
+    op.hwnd = None
+    op.wFunc = FO_DELETE
+    op.pFrom = ctypes.addressof(buf)
+    op.pTo = None
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI
+    op.fAnyOperationsAborted = 0
+    op.hNameMappings = None
+    op.lpszProgressTitle = None
+    res = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if res != 0 or op.fAnyOperationsAborted or os.path.lexists(abs_path):
+        raise OSError(f"휴지통으로 이동하지 못했습니다 (오류 코드 {res}).")
+
+
 @dataclass(frozen=True)
 class FolderMove:
     file: File
@@ -153,6 +224,7 @@ class FolderMove:
     mode: str = "new"
     destination_id: tuple[int,int] | None = None
     digest: str = ""
+    representative: File | None = None
 
 
 def folder_name(title):
@@ -191,7 +263,44 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
         total = sum(1 for g in study.groups if selected is None or g is selected
                     for f in g.members if file_ids is None or f.index in file_ids)
         progress(0, total)
+    planned_deletions = {
+        f.path
+        for g in study.groups
+        if g.title_kind == "duplicate" and (selected is None or g is selected)
+        for f in g.members
+        if file_ids is None or f.index in file_ids
+    }
     for group in sorted(study.groups, key=lambda g: (g.title.casefold(), g.gid)):
+        if group.title_kind == "duplicate":
+            if selected is not None and group is not selected:
+                continue
+            members = [f for f in group.members if file_ids is None or f.index in file_ids]
+            if not members:
+                continue
+            delete_mode = study.dedupe_method
+            for file in sorted(members, key=lambda f: str(f.path).casefold()):
+                rep = file.duplicate_of
+                target = rep.path if rep is not None else file.path
+                skip = ""
+                if rep is None:
+                    skip = "대표 파일을 확인할 수 없습니다."
+                elif rep.path in planned_deletions:
+                    skip = "대표 파일이 삭제 대상에 포함되어 있습니다."
+                else:
+                    try:
+                        if not any(file.path.is_relative_to(p) and file.path != p for p in roots) or file.path.resolve() != file.path:
+                            raise OSError("원본 폴더 안의 원래 경로를 확인할 수 없습니다.")
+                        for source_root in roots:
+                            check_directory(source_root)
+                        check_directory(file.path.parent)
+                        check_source(file)
+                        check_source(rep)
+                    except (OSError, RuntimeError) as error:
+                        skip = str(error)
+                plan.append(FolderMove(file, target, skip, roots, None, delete_mode, None, file.digest, rep))
+                if progress:
+                    progress(len(plan), total)
+            continue
         base = folder_name(group.title)
         name = base
         suffix = 2
@@ -247,25 +356,47 @@ def confirm_plan(plan):
     result = []
     seen = set()
     reserved = set()
+    planned_deletions = {item.file.path for item in plan if item.mode in ("trash", "delete") and not item.skip}
     for item in plan:
         if not item.skip:
-            try:
-                if item.destination:
-                    check_group_paths(item.destination,item.file.path,item.target,item.roots,item.mode)
-                if os.path.lexists(item.target) or item.target in reserved:
-                    raise OSError("목적지에 같은 이름이 있습니다.")
-                check_source(item.file)
-                digest = checksum(item.file.path)
-                check_source(item.file)
-                if item.file.digest and digest != item.file.digest:
-                    raise OSError("분석 후 파일 내용이 바뀌었습니다.")
-                if digest in seen:
-                    raise OSError("동일 내용의 사본")
-                seen.add(digest)
-                reserved.add(item.target)
-                item = replace(item,digest=digest)
-            except OSError as error:
-                item = replace(item,skip=str(error))
+            if item.mode in ("trash", "delete"):
+                try:
+                    rep = item.representative
+                    if rep is None or not os.path.lexists(rep.path):
+                        raise OSError("대표 파일이 없어 중복 정리를 건너뜁니다.")
+                    if rep.path in planned_deletions:
+                        raise OSError("대표 파일이 삭제 대상에 포함되어 있습니다.")
+                    if item.mode == "trash" and not is_fixed_drive(item.file.path):
+                        raise OSError("휴지통을 쓸 수 없는 드라이브입니다.")
+                    check_source(item.file)
+                    check_source(rep)
+                    digest = checksum(item.file.path)
+                    rep_digest = checksum(rep.path)
+                    check_source(item.file)
+                    check_source(rep)
+                    if not item.file.digest or digest != rep_digest or digest != item.file.digest:
+                        raise OSError("분석 후 파일 내용이 바뀌었습니다.")
+                    item = replace(item, digest=digest)
+                except (OSError, RuntimeError) as error:
+                    item = replace(item, skip=str(error))
+            else:
+                try:
+                    if item.destination:
+                        check_group_paths(item.destination,item.file.path,item.target,item.roots,item.mode)
+                    if os.path.lexists(item.target) or item.target in reserved:
+                        raise OSError("목적지에 같은 이름이 있습니다.")
+                    check_source(item.file)
+                    digest = checksum(item.file.path)
+                    check_source(item.file)
+                    if item.file.digest and digest != item.file.digest:
+                        raise OSError("분석 후 파일 내용이 바뀌었습니다.")
+                    if digest in seen:
+                        raise OSError("동일 내용의 사본")
+                    seen.add(digest)
+                    reserved.add(item.target)
+                    item = replace(item,digest=digest)
+                except OSError as error:
+                    item = replace(item,skip=str(error))
         result.append(item)
     return apply_minimum(result)
 
@@ -323,8 +454,35 @@ def execute_moves(plan, group_root, directory):
     rows = []
     reserved = set()
     seen = set()
+    planned_deletions = {item.file.path for item in plan if item.mode in ("trash", "delete") and not item.skip}
     for item in plan:
         f, target = item.file, item.target
+        if item.mode in ("trash", "delete"):
+            rep = item.representative
+            row = dict(src=str(f.path),dst=str(target),uid=f.uid,size=f.size,mtime_ns=f.mtime_ns,
+                       destination_mode=item.mode,operation=item.mode,
+                       representative=str(rep.path) if rep is not None else str(target),
+                       status="planned",sha="")
+            rows.append(row)
+            try:
+                if item.skip:
+                    raise OSError(item.skip)
+                if rep is None or not os.path.lexists(rep.path):
+                    raise OSError("대표 파일이 없어 중복 정리를 건너뜁니다.")
+                if rep.path in planned_deletions:
+                    raise OSError("대표 파일이 삭제 대상에 포함되어 있습니다.")
+                if item.mode == "trash" and not is_fixed_drive(f.path):
+                    raise OSError("휴지통을 쓸 수 없는 드라이브입니다.")
+                check_source(f)
+                check_source(rep)
+                row["sha"] = checksum(f.path)
+                rep_sha = checksum(rep.path)
+                expected = item.digest or f.digest
+                if not expected or row["sha"] != rep_sha or row["sha"] != expected:
+                    raise OSError("미리보기 후 파일 내용이 바뀌었습니다.")
+            except (OSError, RuntimeError) as error:
+                row.update(status="skipped",reason=str(error))
+            continue
         root = item.destination or group_root
         row = dict(src=str(f.path),dst=str(target),uid=f.uid,size=f.size,mtime_ns=f.mtime_ns,
                    destination_mode=item.mode,status="planned",sha="")
@@ -364,9 +522,38 @@ def execute_moves(plan, group_root, directory):
     log = directory / (datetime.now().strftime("%Y%m%d-%H%M%S-%f")+"-"+uuid4().hex[:6]+".json")
     rows[0]["transaction"] = "moving"
     save(log,rows)
+
+    # Process duplicate deletions BEFORE moves so representative files stay at their scanned paths.
+    for row,item in zip(rows,plan):
+        if item.mode not in ("trash","delete") or row["status"]!="planned":
+            continue
+        src = item.file.path
+        rep = item.representative
+        try:
+            if rep is None or not os.path.lexists(rep.path):
+                raise OSError("대표 파일이 없어 중복 정리를 건너뜁니다.")
+            check_source(item.file)
+            check_source(rep)
+            if checksum(src) != row["sha"] or checksum(rep.path) != row["sha"]:
+                raise OSError("미리보기 후 파일 내용이 바뀌었습니다.")
+            row["status"] = "deleting"
+            save(log,rows)
+            if item.mode == "trash":
+                send_to_trash(src)
+                row["status"] = "trashed"
+            else:
+                os.remove(src)
+                row["status"] = "deleted"
+        except (OSError,RuntimeError) as error:
+            if row["status"]=="deleting":
+                reconcile(row)
+            if row["status"] not in ("trashed","deleted"):
+                row.update(status="skipped",reason=str(error))
+        save(log,rows)
+
     created = {}
     for row,item in zip(rows,plan):
-        if row["status"]!="planned":
+        if item.mode in ("trash","delete") or row["status"]!="planned":
             continue
         src, dst = item.file.path, item.target
         try:
@@ -436,6 +623,12 @@ def reconcile(row):
             row.update(status="moved",reason="중단된 이동 · 현재 파일 확인 필요")
         else:
             row.update(status="skipped",reason="이동 중단 · 두 경로를 확인하세요.")
+    elif row["status"]=="deleting":
+        if not os.path.lexists(src):
+            final = "trashed" if row.get("operation") == "trash" else "deleted"
+            row.update(status=final, reason="중단된 중복 정리 · 확인 필요")
+        else:
+            row.update(status="skipped", reason="중복 정리 중단 · 원래 파일이 남아 있습니다.")
     elif row["status"]=="restoring":
         try:
             if not os.path.lexists(dst) and matching(src,row):
@@ -450,11 +643,15 @@ def pending(row):
     if row["status"] in ("moved","restoring"):
         return True
     # Older versions persisted 'planned' just before moving a file.
-    return (row["status"]=="planned" and not os.path.lexists(row["src"])
-            and os.path.lexists(row["dst"]))
+    return (row["status"]=="planned" and row.get("destination_mode") not in ("trash","delete")
+            and not os.path.lexists(row["src"]) and os.path.lexists(row["dst"]))
 
 
 def restore_reason(row):
+    if row["status"] == "trashed":
+        return "휴지통에서 직접 복원하세요."
+    if row["status"] == "deleted":
+        return "영구 삭제되어 복원할 수 없습니다."
     try:
         src, dst = Path(row["src"]), Path(row["dst"])
         if row.get("operation")=="rename":
@@ -475,6 +672,10 @@ def restore_reason(row):
 
 
 def restore_row(log,rows,row):
+    if row["status"] in ("trashed","deleted"):
+        row["reason"] = restore_reason(row)
+        save(log,rows)
+        return
     if row.get("operation")=="rename":
         from organizer.files.entry_names import apply
         try:
@@ -526,6 +727,14 @@ def finish_move(log,rows):
 
 def result_line(row, undoing=False):
     state = row["status"]
+    if state in ("trashed", "deleted"):
+        if undoing:
+            reason = row.get("reason") or restore_reason(row)
+            return f"복원 불가   {row['src']} · {reason}"
+        label = "휴지통 이동" if state == "trashed" else "영구 삭제"
+        rep = row.get("representative") or row["dst"]
+        reason = " · " + row["reason"] if row.get("reason") else ""
+        return f"{label}   {row['src']} (대표: {rep}){reason}"
     if undoing or state=="undone":
         label = "복원 완료" if state=="undone" else "복원 보류"
         source,target = row["dst"],row["src"]
@@ -608,6 +817,8 @@ def recent_history() -> list[HistoryEvent]:
                                    moved=sum(pending(r) or r["status"]=="undone" for r in rows),
                                    undone=sum(r["status"]=="undone" for r in rows),
                                    pending=sum(pending(r) for r in rows),
+                                   trashed=sum(r["status"]=="trashed" for r in rows),
+                                   deleted=sum(r["status"]=="deleted" for r in rows),
                                    files=[Path(r["src"]).name for r in rows[:8]]))
     return result
 
@@ -619,7 +830,12 @@ def undo(path, indices=None):
         report=[]
         for i in reversed(range(len(rows))):
             row=rows[i]
-            if not pending(row) or indices is not None and i not in indices:
+            if indices is not None and i not in indices:
+                continue
+            if row["status"] in ("trashed","deleted"):
+                report.append(result_line(row,undoing=True))
+                continue
+            if not pending(row):
                 continue
             restore_row(path,rows,row)
             report.append(result_line(row,undoing=True))
