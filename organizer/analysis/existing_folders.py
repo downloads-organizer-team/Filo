@@ -1,5 +1,5 @@
-"""Use immediate subfolders as read-only evidence for a destination."""
-from collections import defaultdict
+"""Use immediate subfolders (depth 1, up to 100 direct file samples per folder) as read-only evidence for a destination."""
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 from itertools import islice
 from pathlib import Path
@@ -9,12 +9,25 @@ import re
 import stat
 
 from organizer.analysis.course_source import relation as course_relation
-from organizer.analysis.features import SERIES, VERSION, YEAR, task_name, tokenize, zone_transfer
+from organizer.analysis.features import GENERIC, ROLES, SERIES, TASK_GENERIC, VERSION, YEAR, task_name, tokenize, zone_transfer
 from organizer.models import Group
 from organizer.analysis.similarity import dot, source_page_key, vector
 from organizer.files.scanner import check_directory
 from organizer.analysis.scan_progress import tracked
 from organizer.analysis.topics import NOISE, REFERENCE, activity_relation, opaque_format, project_title, reference_key, words
+
+GENERIC_FOLDER_NOUNS = {
+    "presentation", "presentations", "backup", "temp", "tmp", "misc", "etc",
+    "old", "new", "test", "tests", "sample", "samples", "example", "examples",
+    "archive", "archives", "files", "folder", "folders", "docs", "doc",
+    "output", "input", "build", "dist", "src", "bin", "assets", "images",
+    "photos", "videos", "music", "audio", "result", "results", "code",
+    "script", "scripts", "source", "sources", "pycache",
+}
+SINGLE_LABEL_BLOCKED = NOISE | TASK_GENERIC | GENERIC | ROLES | GENERIC_FOLDER_NOUNS
+SINGLE_LABEL_MAX_RATIO = 0.30
+FOLDER_SCAN_DEPTH = 1
+FOLDER_SAMPLE_CAP = 100
 
 YEAR_LABEL = re.compile(YEAR.pattern+r"(?:학년도|년도|년)?")
 QUALIFIER = re.compile(r"(?<!\d)(\d{1,2})\s*(학기|기|회차)(?![가-힣])|제\s*(\d{1,3})\s*회")
@@ -63,6 +76,7 @@ class Folder:
 
 
 def folder_index(roots, idf, stop):
+    """Index immediate subfolders (depth=1) and up to FOLDER_SAMPLE_CAP (100) direct files each."""
     folders, postings = {}, defaultdict(set)
     for root in roots:
         with os.scandir(root) as entries:
@@ -77,7 +91,7 @@ def folder_index(roots, idf, stop):
                     samples=[]
                     seen=set()
                     with os.scandir(path) as children:
-                        for child in islice(children, 100):
+                        for child in islice(children, FOLDER_SAMPLE_CAP):
                             stop()
                             if not child.is_file(follow_symlinks=False):
                                 continue
@@ -115,11 +129,28 @@ def similar_name(a,b):
     return not (a_tags and b_tags and a_tags!=b_tags)
 
 
-def periods_fit(source,folder,relevant):
+def single_label_ok(token, source_key, doc_freq=None, total_files=0):
+    if token in SINGLE_LABEL_BLOCKED or token.isdecimal():
+        return False
+    has_hangul = any("가" <= c <= "힣" for c in token)
+    if (has_hangul and len(token) < 2) or (not has_hangul and len(token) < 3):
+        return False
+    if token not in source_key:
+        return False
+    if total_files > 0 and doc_freq is not None and doc_freq.get(token, 0) / total_files > SINGLE_LABEL_MAX_RATIO:
+        return False
+    return True
+
+
+def periods_fit(source,folder,relevant,has_label_match=False):
     for kind in source.periods.keys() | folder.label.periods.keys():
         incoming=source.periods.get(kind,set())
         explicit=folder.label.periods.get(kind,set())
-        if explicit and (not incoming or not incoming.issubset(explicit)):return False
+        if explicit:
+            if incoming:
+                if not incoming.issubset(explicit):return False
+            elif not (relevant or has_label_match):
+                return False
         if not incoming:continue
         dated=[s.periods[kind] for s in relevant if s.periods.get(kind)]
         if not dated:
@@ -130,12 +161,14 @@ def periods_fit(source,folder,relevant):
     return True
 
 
-def folder_score(source,folder,label_keys,example_keys):
+def folder_score(source,folder,label_keys,example_keys,doc_freq=None,total_files=0):
     label=folder.label
     if source.references and label.references and source.references.isdisjoint(label.references):return
     label_overlap=bool(label.key and label.key in label_keys)
-    # A one-word folder name inside a longer filename needs a second clue.
+    # A one-word folder name inside a longer filename needs either a second clue or specificity.
     label_exact=label_overlap and (len(label.key)>1 or label.key in example_keys or bool(label.references))
+    label_single=(len(label.key)==1 and not label_exact
+                  and single_label_ok(label.key[0],source.key,doc_freq,total_files))
     label_similar=similar_name(source,label)
     exact=near=same_page=0
     relevant=[]
@@ -163,15 +196,23 @@ def folder_score(source,folder,label_keys,example_keys):
     if near>=2 and common_terms and not (exact or same_page):
         if common_terms-source.weights.keys() and source.weights.keys()-common_terms:return
     evidence=[]
-    if label_overlap or label_similar:evidence.append("폴더명")
+    if label_overlap or label_similar or label_single:evidence.append("폴더명")
     if exact or near:evidence.append("보관 파일명")
     if same_page:evidence.append("다운로드 출처")
+    if not (label_exact or label_similar or label_single or same_page) and len(label.key) >= 2:
+        known_tokens = set(source.key).union(*example_keys)
+        label_tokens = set(label.key)
+        if label_tokens & known_tokens:
+            extra = [w for w in label.key if w not in known_tokens and w not in SINGLE_LABEL_BLOCKED]
+            if extra:
+                return
     if label_exact:score=.97
     elif exact:score=.93 if exact>=2 else .84
     elif near>=2 or ((label_overlap or label_similar) and near):score=.87
     elif same_page and (label_overlap or label_similar or near):score=.88
+    elif label_single:score=.86
     else:return
-    if not periods_fit(source,folder,relevant):return
+    if not periods_fit(source,folder,relevant,has_label_match=bool(label_exact or label_similar or label_single)):return
     # Independent corroboration also breaks ties between equally named destinations.
     score+=.10*(len(evidence)-1)
     return score," · ".join(evidence)
@@ -182,15 +223,20 @@ def recommend(study, stop, status=lambda text:None, progress=None):
     index = folder_index(study.roots,study.idf,stop)
     if not index[0]:
         return
+    total_files = len(study.files)
+    doc_freq = Counter(w for f in study.files for w in set(identity(f.path.stem)))
     by_folder = defaultdict(list)
     status("추천 묶음과 기존 폴더 대조 중")
     for group in tracked(study.groups,progress):
         stop()
         # A generated range such as "1–9주차" can recur in unrelated courses.
         title="" if group.title_kind=="series" else group.title
-        votes=[file_match(study,f,index,title) for f in group.members]
-        if votes and all(v and v[0]==votes[0][0] for v in votes):
-            folder,_,reason=min(votes,key=lambda v:v[1])
+        votes=[file_match(study,f,index,title,doc_freq,total_files) for f in group.members]
+        valid=[v for v in votes if v]
+        targets={v[0] for v in valid}
+        needed=max(2,(2*len(group.members)+2)//3) if len(group.members)>=3 else len(group.members)
+        if valid and len(targets)==1 and len(valid)>=needed:
+            folder,_,reason=min(valid,key=lambda v:v[1])
             group.destination=folder
             group.destination_reason=reason
             group.title_note+=" · "+reason+" 일치 · 기존 폴더 "+str(folder)
@@ -200,7 +246,7 @@ def recommend(study, stop, status=lambda text:None, progress=None):
         stop()
         if f.group or f.hold_reason or f.index in study.rules.fixed or study.opaque_formats[f.index]:
             continue
-        best = file_match(study, f, index)
+        best = file_match(study, f, index, doc_freq=doc_freq, total_files=total_files)
         if not best:
             continue
         folder, confidence, reason = best
@@ -225,7 +271,7 @@ def recommend(study, stop, status=lambda text:None, progress=None):
         group.members.append(f)
 
 
-def file_match(study,f,index,title=""):
+def file_match(study,f,index,title="",doc_freq=None,total_files=0):
     source=describe(f.path.stem,study.idf,source_page_key(f.download.source_page))
     tokens=source.key
     activity = study.activities[f.index]
@@ -238,17 +284,21 @@ def file_match(study,f,index,title=""):
         keys={tokens[i:j] for i in range(len(tokens)) for j in range(i+1,min(len(tokens),i+10)+1)}
         examples={tokens,source.prefix}
     if title:
-        title_key=identity(title)
+        title_desc=describe(title,study.idf)
+        title_key=title_desc.key
         keys.add(title_key)
         examples.add(title_key)
+        for kind,values in title_desc.periods.items():
+            if values and not source.periods.get(kind):
+                source.periods[kind].update(values)
     examples.discard(())
     folders,postings=index
     candidates=set()
-    for word in set(source.weights).union(*keys,*examples):
+    for word in set(source.weights).union(*keys,*examples,source.key):
         candidates.update(postings.get(word,()))
     matches=[]
     for path in candidates:
-        result=folder_score(source,folders[path],keys,examples)
+        result=folder_score(source,folders[path],keys,examples,doc_freq,total_files)
         if result:matches.append((path,*result))
     matches.sort(key=lambda row:-row[1])
     if matches:
