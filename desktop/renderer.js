@@ -7,7 +7,7 @@ const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-act
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
 let selected=new Set(),busy=false,scanBusy=false,renderId=0,toastTimer,dialogAction=null;
-let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:true};
+let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -150,53 +150,41 @@ function renderSources(){
 async function sourcesDialog(){
   const saved=await call("options");
   sourceDraft={...saved,roots:[...saved.roots]};
-  const deepOptions=[
-    ["universal","남은 파일을 종류별로 정리 (설치 파일·압축 파일·이미지 등)"],
-    ["deep","애매한 파일의 본문 일부 확인"],
-    ["covers","대표 문서 표지에서 묶음 이름 찾기"]
-  ];
+  const dedupeCurrent=sourceDraft.dedupe===false?"off":(sourceDraft.dedupeMethod==="delete"?"delete":"trash");
   showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 검토합니다.",
     '<div class="setup-section"><h3>정리할 위치</h3><div id="source-roots"></div>'+btn("addSource","폴더 추가","folder-simple-plus")+'<p class="muted source-note" id="new-folder-parent"></p></div>'+
     segments("group-by","묶는 기준",[["related","관련 작업별","stack"],["extension","확장자별","file-text"]],sourceDraft.groupBy||"related")+
     '<p class="muted choice-note" id="group-help"></p>'+
     segments("folder-mode","정리할 폴더",[["reuse","기존 폴더 활용","folder-open"],["new","새 폴더로만 정리","folder-simple-plus"]],sourceDraft.folderMode)+
     '<p class="muted choice-note" id="folder-help"></p>'+
-    segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
-    '<p class="muted choice-note" id="min-description"></p>'+
-    '<details class="setup-section"><summary id="extra-options-summary">추가 분석 옵션</summary>'+
-      '<div id="related-extra-options">'+
-        deepOptions.map(([k,t])=>'<label class="setting">'+t+'<input type="checkbox" id="opt-'+k+'" '+(sourceDraft[k]?"checked":"")+'></label>').join("")+
-        btn("bridge","브라우저 출처 연결","plugs-connected")+
-      '</div>'+
-      '<div class="dedupe-options">'+
-        '<label class="setting">같은 내용의 중복 파일 정리<input type="checkbox" id="opt-dedupe" '+(sourceDraft.dedupe!==false?"checked":"")+'></label>'+
-        '<div id="dedupe-method-wrap">'+segments("dedupe-method","중복 파일 처리 방식",[["trash","휴지통으로 이동","trash"],["delete","영구 삭제","warning"]],sourceDraft.dedupeMethod||"trash")+'</div>'+
-      '</div>'+
+    segments("dedupe-mode","중복 파일 정리",[["off","안 함","minus-circle"],["trash","휴지통 이동","trash"],["delete","영구 삭제","warning"]],dedupeCurrent)+
+    '<p class="muted choice-note" id="dedupe-help"></p>'+
+    '<details class="setup-section" id="extra-options"><summary>추가 옵션</summary>'+
+      segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
+      '<p class="muted choice-note" id="min-description"></p>'+
+      '<label class="setting">애매한 파일의 본문 일부 확인<input type="checkbox" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
+      '<label class="setting">남은 파일을 종류별로 정리<input type="checkbox" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
+      '<div class="extra-actions">'+btn("bridge","브라우저 출처 연결","plugs-connected")+'</div>'+
     '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
+      const dedupeChoice=$('[name="dedupe-mode"]:checked').value;
       const draft={...sourceDraft,groupBy:$('[name="group-by"]:checked').value,folderMode:$('[name="folder-mode"]:checked').value,
-        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:$("#opt-covers").checked,
-        universal:$("#opt-universal").checked,dedupe:$("#opt-dedupe").checked,dedupeMethod:$('[name="dedupe-method"]:checked').value};
+        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:false,
+        universal:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
       close();return scan(draft);
     });
   function describe(){
     const byExtension=$('[name="group-by"]:checked').value==="extension";
-    $("#min-confidence").hidden=byExtension;$("#min-description").hidden=byExtension;
-    $("#related-extra-options").hidden=byExtension;
-    const dedupeOn=$("#opt-dedupe").checked;
-    $("#dedupe-method-wrap").classList.toggle("disabled",!dedupeOn);
-    document.querySelectorAll('[name="dedupe-method"]').forEach(el=>{el.disabled=!dedupeOn;});
-    const methodLabel=$('[name="dedupe-method"]:checked').value==="delete"?"영구 삭제":"휴지통";
-    const summaryTags=[];
-    if(dedupeOn)summaryTags.push("중복 정리("+methodLabel+")");
-    if(!byExtension&&$("#opt-universal").checked)summaryTags.push("종류별 정리");
-    $("#extra-options-summary").textContent=summaryTags.length?"추가 분석 옵션 · "+summaryTags.join(" · ")+" 켜짐":"추가 분석 옵션";
+    $("#extra-options").hidden=byExtension;
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
-    $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 다운로드 단서로 같은 작업에 쓰인 파일을 찾습니다.";
+    $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 출처 페이지 단서로 같은 작업에 쓰인 파일을 찾습니다.";
     $("#folder-help").textContent=$('[name="folder-mode"]:checked').value==="reuse"
       ?"이름이나 안에 있는 파일이 잘 맞으면 기존 폴더에 추가합니다.":"선택한 파일끼리 새 폴더를 만듭니다.";
+    const dm=$('[name="dedupe-mode"]:checked').value;
+    $("#dedupe-help").textContent=dm==="off"?"내용이 같은 사본을 원래 위치에 그대로 둡니다.":dm==="delete"
+      ?"SHA-256이 같은 사본을 대표 1개만 남기고 영구 삭제합니다. 되돌릴 수 없습니다.":"SHA-256이 같은 사본을 대표 1개만 남기고 Windows 휴지통으로 보냅니다.";
   }
-  for(const id of ["#group-by","#min-confidence","#folder-mode","#opt-dedupe","#opt-universal","#dedupe-method"])$(id).onchange=describe;
+  for(const id of ["#group-by","#min-confidence","#folder-mode","#dedupe-mode"])$(id).onchange=describe;
   describe();renderSources();
 }
 async function addSource(){
@@ -627,8 +615,9 @@ async function detail(id,open=true){
 }
 function renderInspector(){
   const f=files.get(activeId),info=detailInfo;if(!f||!info||!$("#inspector-body"))return;
-  $("#inspector-body").innerHTML='<div class="inspector-file">'+fileBadge(f.ext)+'<div><h3>'+esc(f.name)+'</h3><p>'+esc((f.ext||"파일").toUpperCase())+' · '+bytes(f.size)+'</p></div></div><div class="detail-tabs" role="group" aria-label="파일 근거 보기 방식"><button data-detail-tab="evidence" aria-pressed="'+(detailTab==="evidence")+'">파일 근거</button><button data-detail-tab="related" aria-pressed="'+(detailTab==="related")+'">'+icon("git-branch")+'관계 보기</button></div>'+
-    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],["예상 경로",originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["강좌명",info.course],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
+  const targetLabel=f.state==="중복 사본"?"보존할 대표 파일":"예상 경로";
+  $("#inspector-body").innerHTML='<div class="inspector-file">'+reviewIcon(f.ext)+'<div><h3>'+esc(f.name)+'</h3><p>'+esc((f.ext||"파일").toUpperCase())+' · '+bytes(f.size)+'</p></div></div><div class="detail-tabs" role="group" aria-label="파일 근거 보기 방식"><button data-detail-tab="evidence" aria-pressed="'+(detailTab==="evidence")+'">파일 근거</button><button data-detail-tab="related" aria-pressed="'+(detailTab==="related")+'">'+icon("git-branch")+'관계 보기</button></div>'+
+    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],[targetLabel,originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
 }
 function relatedContent(f){
   const center='<div class="relation-center">'+icon("file-text")+'<div><small>선택한 파일</small><strong>'+esc(f.name)+'</strong></div></div>';
@@ -680,14 +669,12 @@ function groupMenu(){
   const g=groups.get(files.get(ids[0])?.group)||groups.get(scope);
   const add=(type,label,glyph)=>items.push('<button class="menu-btn" data-edit="'+type+'" data-group="'+esc(g?.id||"")+'">'+icon(glyph)+esc(label)+'</button>');
   if(ids.length){add("assign","다른 그룹으로 이동","folder-notch-open");add("create","새 그룹 만들기","folder-simple-plus");add("manual","체크한 파일을 폴더로 이동","arrow-square-out");}
-  if(g){add("rename","그룹 이름 변경","pencil-simple");add("course","그룹 이름 확인","bookmark-simple");add("merge","두 그룹 병합","intersect");if(ids.length&&ids.length<g.count&&ids.every(id=>files.get(id).group===g.id))add("split","선택 파일로 그룹 분리","git-fork");}
+  if(g){add("rename","그룹 이름 변경","pencil-simple");add("merge","두 그룹 병합","intersect");if(ids.length&&ids.length<g.count&&ids.every(id=>files.get(id).group===g.id))add("split","선택 파일로 그룹 분리","git-fork");}
   if(ids.length===2){add("must","두 파일을 같은 그룹으로 지정","link");add("cannot","두 파일을 다른 그룹으로 지정","link-break");add("clear","두 파일의 관계 해제","eraser");}
   showDialog("그룹 편집",ids.length?ids.length+"개 파일 선택":g?.title||"",items.join(""));
 }
 async function applyEdit(args){
-  try {await call("edit",args);}
-  catch(e){if(e.code!=="courseConflict")throw e;
-    showDialog("강좌 출처 확인","",'<p class="result-lines">'+esc(e.message)+'</p>',btn("close","취소")+btn("submitDialog","같은 그룹으로 지정","check",true),()=>applyEdit({...args,confirm:true}));return;}
+  await call("edit",args);
   close();await scan();toast("그룹 편집을 저장했어요.");
 }
 async function editForm(kind,gid){
@@ -786,16 +773,16 @@ async function pairDetail(version){
   const ft=r.features;
   const relation=({must:"같은 그룹",cannot:"다른 그룹"})[r.rule]||"미지정";
   $("#pair-detail").innerHTML='<p class="pair-line">'+esc(files.get(a).name)+" ↔ "+esc(files.get(b).name)+'</p>'+
-    '<p class="muted">1차 '+(r.primary/100).toFixed(2)+' → 최종 '+(r.score/100).toFixed(2)+'   ·   파일명 단어 '+ft.literal.toFixed(2)+'   ·   의미 '+ft.semantic.toFixed(2)+'   ·   강좌 출처 '+({"-1":"서로 다름","0":"단서 없음","1":"일치"})[ft.course]+(ft.source_page?"   ·   같은 출처 페이지":"")+(ft.task?"   ·   반복 작업명 일치":"")+'   ·   사용자 관계 '+relation+'</p>';
+    '<p class="muted">1차 '+(r.primary/100).toFixed(2)+' → 최종 '+(r.score/100).toFixed(2)+'   ·   파일명 단어 '+ft.literal.toFixed(2)+'   ·   의미 '+ft.semantic.toFixed(2)+(ft.source_page?"   ·   같은 출처 페이지":"")+(ft.task?"   ·   반복 작업명 일치":"")+'   ·   사용자 관계 '+relation+'</p>';
   if(a!==b)$("#pair-detail").insertAdjacentHTML("beforeend",'<div class="tools" style="margin-top:12px">'+[["must","같은 그룹"],["cannot","다른 그룹"],["clear","관계 해제"]].map(([k,l])=>'<button class="btn" data-relation="'+k+'">'+l+'</button>').join("")+'</div>');
 }
 function flow(){
   const cards=[
     ["folder-open","파일 스캔",data.files.length+"개 파일의 이름·크기·위치·시각과 남아 있는 출처 정보를 읽었어요."],
-    ["grid-nine","유사도 계산",(data.files.length*(data.files.length-1)/2).toLocaleString()+"쌍의 파일명, 반복 작업명, 용어 관계와 강좌 문맥을 비교했어요."],
-    ["intersect","그룹 생성","완전 연결 계층 클러스터링으로 추천 그룹 "+data.groups.length+"개를 만들었어요. 추천 범위는 ‘"+nearestPreset(data.options.minConfidence)[1]+"’입니다."],
+    ["grid-nine","유사도 계산",(data.files.length*(data.files.length-1)/2).toLocaleString()+"쌍의 파일명, 반복 작업명, 연번 시리즈와 출처 페이지 단서를 비교했어요."],
+    ["intersect","그룹 생성","계층 클러스터링으로 추천 그룹 "+data.groups.length+"개를 만들었어요. 추천 범위는 ‘"+nearestPreset(data.options.minConfidence)[1]+"’입니다."],
     ["file-text","선택적 추가 분석","중간 신뢰도 "+data.medium+"개 중 "+data.attempted+"개에 본문 발췌를 시도했고 "+data.rescued+"개를 추가 추천했어요."],
-    ["bookmark-simple","그룹 이름 확인","저장된 이름과 확인된 강좌명을 확인하고, 과목명 확인용 표지 "+data.covers+"개를 살펴봤어요."]];
+    ["bookmark-simple","그룹 이름 확인","저장된 이름과 파일명·시리즈·출처 단서로 묶음 이름을 정했어요."]];
   $("#content").innerHTML='<div class="panel"><div class="section-head"><h2>이번 분석 결과</h2><span class="muted">'+data.time+'   ·   '+(data.elapsed/1000).toFixed(2)+'초</span></div>'+cards.map(([i,t,s])=>'<div class="flow-row">'+icon(i)+'<div><h3>'+t+'</h3><p class="muted">'+s+'</p></div></div>').join("")+'</div>';
 }
 async function action(key){

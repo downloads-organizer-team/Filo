@@ -163,6 +163,7 @@ def verify(executable,everything):
                 assert not page.evaluate("id=>window.desktop.call('openSearchResult',{id})",stale)["ok"]
                 page.get_by_role("button",name="파일 정리하기").click()
                 dialog=page.get_by_role("dialog")
+                dialog.locator("#extra-options summary").click()
                 expect(dialog.get_by_role("radio",name="균형",exact=True)).to_be_checked()
                 descriptions=set()
                 for label in ("엄격하게","폭넓게","균형"):
