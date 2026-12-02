@@ -129,6 +129,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     if folder_mode == "reuse":
         recommend(study,stop,status,progress)
     if study.universal:
+        eligible_groups(study,plan_group_folders(study,mode=folder_mode))
         assign_universal(study,stop,status)
     _attach_duplicates(study)
     status("이동 경로 확인 중")

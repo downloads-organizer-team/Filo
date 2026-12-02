@@ -88,6 +88,18 @@ class UniversalCategoryTests(unittest.TestCase):
         study = engine.analyze(self.root, False, False, roots=[self.root], folder_mode="new", universal=True)
         self.assertEqual(study.groups, [])
 
+    def test_dissolved_two_file_task_pair_falls_back_to_universal_category(self):
+        self.write(self.root, "은하수_견적.pdf")
+        self.write(self.root, "은하수_일정.pdf")
+        self.write(self.root, "별도_안내서.pdf")
+        off = engine.analyze(self.root, False, False, roots=[self.root], folder_mode="new", universal=False)
+        self.assertEqual(off.groups, [])
+        on = engine.analyze(self.root, False, False, roots=[self.root], folder_mode="new", universal=True)
+        self.assertEqual(len(on.groups), 1)
+        self.assertEqual(on.groups[0].title, "문서")
+        self.assertEqual(on.groups[0].title_kind, "category")
+        self.assertEqual(len(on.groups[0].members), 3)
+
     def test_reuse_mode_routes_category_to_existing_alias_folder(self):
         (self.root / "사진").mkdir()
         (self.root / "설치파일").mkdir()
