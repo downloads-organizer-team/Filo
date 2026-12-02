@@ -120,6 +120,7 @@ class Study:
     dedupe: bool = False
     dedupe_method: str = "trash"
     universal: bool = False
+    last_plan: list = field(default_factory=list, repr=False)
 
 
 class ScanOptions(TypedDict):

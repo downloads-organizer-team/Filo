@@ -106,7 +106,9 @@ def extension_study(root,roots,folder_mode,stop,status,progress=None,*,dedupe=Fa
         s.groups.append(g)
     _attach_duplicates(s)
     status("이동 경로 확인 중")
-    eligible_groups(s,plan_group_folders(s,mode=folder_mode,progress=progress))
+    plan = plan_group_folders(s,mode=folder_mode,progress=progress)
+    eligible_groups(s,plan)
+    s.last_plan = [item for item in plan if item.file.group is not None]
     s.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else 1,g.title,g.gid))
     s.ms=round((perf_counter()-start)*1000)
     return s
@@ -133,7 +135,9 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
         assign_universal(study,stop,status)
     _attach_duplicates(study)
     status("이동 경로 확인 중")
-    eligible_groups(study,plan_group_folders(study,mode=folder_mode,progress=progress))
+    plan = plan_group_folders(study,mode=folder_mode,progress=progress)
+    eligible_groups(study,plan)
+    study.last_plan = [item for item in plan if item.file.group is not None]
     summarize(study)
     study.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else (2 if g.title_kind=="category" else 1),g.title,g.gid))
     return study

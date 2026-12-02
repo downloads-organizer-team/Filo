@@ -100,7 +100,14 @@ class Desktop:
                              folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
                              universal=settings["universal"])
         reporter.stage("정리 목록 준비 중")
-        layout=layout_rows(storage.plan_group_folders(study,mode=mode,progress=progress))
+        if study.last_plan or not study.groups:
+            plan = study.last_plan
+            total = max(1, len(plan))
+            progress(0, total)
+            progress(total, total)
+        else:
+            plan = storage.plan_group_folders(study,mode=mode,progress=progress)
+        layout=layout_rows(plan)
         check()
         storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
                                  dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"])

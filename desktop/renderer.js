@@ -5,7 +5,7 @@ const icon=name=>'<i aria-hidden="true" class="ph ph-'+name+'"></i>';
 const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?" primary":"")+'" data-action="'+action+'">'+(glyph?icon(glyph):"")+esc(label)+'</button>';
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
-let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="";
+let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
 let selected=new Set(),busy=false,scanBusy=false,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:true};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
@@ -98,6 +98,11 @@ async function scan(newOptions=options,openReview=true){
       folderBranches.set(gid,destinations.get(path));
     }
     selected=new Set(data.layout.filter(row=>!row.skip).map(row=>row.id));
+    layout=new Map(originalLayout);
+    layoutReady=true;
+    const initIds=data.files.filter(f=>f.group&&selected.has(f.id)).map(f=>f.id);
+    layoutKey=data.generation+"/"+initIds.join(",");
+    tierFilter="all";
     reviewIcons={};
     const scanned=data;
     call("reviewIcons").then(icons=>{
@@ -107,7 +112,7 @@ async function scan(newOptions=options,openReview=true){
         if(icons[slot.dataset.reviewExt])slot.outerHTML=reviewIcon(slot.dataset.reviewExt);
       }
     }).catch(()=>{});
-    layoutKey="";expanded.clear();scope=null;
+    expanded.clear();scope=null;
     activeId=null;detailInfo=null;detailVersion++;detailOpen=false;pair=null;mxRow=0;mxCol=0;status("");render();
   } catch(e){status(e.message);if(!data)$("#content").innerHTML='<div class="panel empty">분석 폴더를 확인하거나 다른 폴더를 추가한 뒤 다시 분석하세요.</div>'; }
   finally{clearInterval(elapsedTimer);scanBusy=false;setBusy(false);renderSources();}
@@ -158,7 +163,7 @@ async function sourcesDialog(){
     '<p class="muted choice-note" id="folder-help"></p>'+
     segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
     '<p class="muted choice-note" id="min-description"></p>'+
-    '<details class="setup-section"><summary>추가 분석 옵션</summary>'+
+    '<details class="setup-section"><summary id="extra-options-summary">추가 분석 옵션</summary>'+
       '<div id="related-extra-options">'+
         deepOptions.map(([k,t])=>'<label class="setting">'+t+'<input type="checkbox" id="opt-'+k+'" '+(sourceDraft[k]?"checked":"")+'></label>').join("")+
         btn("bridge","브라우저 출처 연결","plugs-connected")+
@@ -181,12 +186,17 @@ async function sourcesDialog(){
     const dedupeOn=$("#opt-dedupe").checked;
     $("#dedupe-method-wrap").classList.toggle("disabled",!dedupeOn);
     document.querySelectorAll('[name="dedupe-method"]').forEach(el=>{el.disabled=!dedupeOn;});
+    const methodLabel=$('[name="dedupe-method"]:checked').value==="delete"?"영구 삭제":"휴지통";
+    const summaryTags=[];
+    if(dedupeOn)summaryTags.push("중복 정리("+methodLabel+")");
+    if(!byExtension&&$("#opt-universal").checked)summaryTags.push("종류별 정리");
+    $("#extra-options-summary").textContent=summaryTags.length?"추가 분석 옵션 · "+summaryTags.join(" · ")+" 켜짐":"추가 분석 옵션";
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
     $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 다운로드 단서로 같은 작업에 쓰인 파일을 찾습니다.";
     $("#folder-help").textContent=$('[name="folder-mode"]:checked').value==="reuse"
       ?"이름이나 안에 있는 파일이 잘 맞으면 기존 폴더에 추가합니다.":"선택한 파일끼리 새 폴더를 만듭니다.";
   }
-  for(const id of ["#group-by","#min-confidence","#folder-mode","#opt-dedupe"])$(id).onchange=describe;
+  for(const id of ["#group-by","#min-confidence","#folder-mode","#opt-dedupe","#opt-universal","#dedupe-method"])$(id).onchange=describe;
   describe();renderSources();
 }
 async function addSource(){
@@ -323,16 +333,31 @@ function updateReviewBar(){
   const ready=layoutReady;
   const current=layout;
   const eligible=candidates.filter(f=>current.has(f.id)&&!current.get(f.id).skip);
+  const trashCount=eligible.filter(f=>current.get(f.id).mode==="trash").length;
+  const deleteCount=eligible.filter(f=>current.get(f.id).mode==="delete").length;
+  const moveCount=eligible.length-trashCount-deleteCount;
   $("#organize").disabled=busy||!ready||!candidates.length;
   $("#move-selected").disabled=busy||!ready||!eligible.length;
   const folders=new Set(candidates.map(f=>folderBranches.get(f.group)));
   $("#review-count").textContent="폴더 "+folders.size+"개 · 파일 "+candidates.length+"개 선택";
   const blocked=candidates.length-eligible.length;
-  $("#review-hint").textContent=!ready?"이동 경로 확인 중…":blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":
-    eligible.length?"선택한 파일을 이동할 수 있습니다.":"이동할 폴더나 파일을 선택하세요.";
+  if(!ready){
+    $("#review-hint").textContent="이동 경로 확인 중…";
+  }else if(!eligible.length){
+    $("#review-hint").textContent=blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":"이동할 폴더나 파일을 선택하세요.";
+  }else{
+    const parts=[];
+    if(moveCount)parts.push("이동 "+moveCount+"개");
+    if(trashCount)parts.push("휴지통 이동 "+trashCount+"개");
+    if(deleteCount)parts.push("영구 삭제 "+deleteCount+"개");
+    if(blocked)parts.push(blocked+"개 보류");
+    $("#review-hint").textContent=(trashCount||deleteCount)?parts.join(" · "):blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":"선택한 파일을 이동할 수 있습니다.";
+  }
 }
 function review(){
+  const tierButtons=[["all","전체"],["duplicate","중복"],["reuse","기존 폴더"],["task","작업"],["category","종류"],["hold","미분류"]];
   $("#content").innerHTML='<div class="review-workspace"><section class="file-pane" aria-label="정리 트리"><div class="file-pane-head"><label class="search">'+icon("magnifying-glass")+'<input id="search" type="search" placeholder="파일명 필터" aria-label="현재 목록에서 파일명 필터"><kbd>Ctrl K</kbd></label></div>'+
+    '<div class="tier-filters" role="group" aria-label="정리 계층 필터">'+tierButtons.map(([k,l])=>'<button class="tier-chip'+(tierFilter===k?" active":"")+'" data-tier-filter="'+k+'" aria-pressed="'+(tierFilter===k)+'">'+l+'</button>').join("")+'</div>'+
     '<div class="selection-bar"><label><input id="all-check" type="checkbox"> 표시 파일 전체 선택</label><div class="selection-actions"><button class="btn" data-file-edit="assign">다른 묶음</button><button class="btn" data-file-edit="unclassify">미분류로</button><button class="btn" data-file-edit="create">새 묶음</button>'+ib("groupMenu","dots-three","선택 파일 추가 편집")+'</div></div>'+
     '<div class="folder-tree" id="folder-tree"></div></section><button id="detail-scrim" data-action="closeDetail" aria-label="파일 목록으로 돌아가기" hidden></button><aside id="file-inspector" class="file-inspector" aria-label="파일 근거" tabindex="-1"><div class="inspector-heading"><h2>파일 근거</h2>'+btn("closeDetail","닫기","x")+'</div><div id="inspector-body" class="inspector-body"></div></aside></div>';
   $("#search").value=query;
@@ -392,13 +417,15 @@ function paintTree(){
     if(!members)continue;
     const g=groups.get(id), node=document.createElement("details");
     const isDup=g?.kind==="duplicate";
-    node.dataset.tree=id;node.open=expanded.has(id);
+    const isCat=g?.kind==="category";
     const plannedMember=members.find(f=>layout.has(f.id));
     const destination=plannedMember?layout.get(plannedMember.id):originalLayout.get(members[0].id);
+    const branchTier=!g?"hold":isDup?"duplicate":isCat?"category":destination?.mode==="existing"?"reuse":"task";
+    if(tierFilter!=="all"&&branchTier!==tierFilter)continue;
+    node.dataset.tree=id;node.open=expanded.has(id);
     const folderPath=isDup?"":destination?parentPath(destination.target):"";
     const count=members.filter(f=>layout.has(f.id)&&selected.has(f.id)&&!layout.get(f.id).skip).length;
     const folderTitle=isDup?g.title:destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
-    const isCat=g?.kind==="category";
     const baseKind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
     const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':isCat?'<span class="tier-badge tier-category">종류</span> '+baseKind:baseKind;
     const kindOfEntry=destination?.mode==="existing"?"folder":"proposal";
@@ -631,7 +658,10 @@ async function historyDialog(){
   if(version!==searchVersion||!$("#history-list"))return;
   $("#history-list").innerHTML=batches.map(batch=>{
     const operation=batch.operation==="rename"?"이름 변경":"이동";
-    const summary=batch.readable?operation+" "+batch.moved+"개 · 복원 "+batch.undone+"개 · 복원 대기 "+batch.pending+"개":"이력 파일을 읽을 수 없습니다.";
+    const parts=[operation+" "+batch.moved+"개","복원 "+batch.undone+"개","복원 대기 "+batch.pending+"개"];
+    if(batch.trashed)parts.push("휴지통 이동 "+batch.trashed+"개");
+    if(batch.deleted)parts.push("영구 삭제 "+batch.deleted+"개");
+    const summary=batch.readable?parts.join(" · "):"이력 파일을 읽을 수 없습니다.";
     return '<article class="history-batch"><div class="history-head"><strong>'+esc(batch.time)+'</strong>'+
       '<button class="btn" data-history="'+esc(batch.id)+'" '+(batch.readable?"":"disabled")+'>파일과 경로 보기</button></div><p>'+summary+'</p></article>';
   }).join("")||"정리 기록이 없습니다.";
@@ -842,6 +872,7 @@ document.addEventListener("click",async e=>{
     if(d.removeRoot!==undefined){sourceDraft.roots.splice(Number(d.removeRoot),1);renderSources();return;}
     if(d.view){if(d.view!=="search"&&!data)return await sourcesDialog();status("");view=d.view;scope=null;detailOpen=false;detailVersion++;render();return;}
     if(d.scope){setScope(d.scope);return;}
+    if(d.tierFilter){tierFilter=d.tierFilter;document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter===tierFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});paintTree();return;}
     if(d.fileEdit){const ids=editableIds();if(!ids.length)return;if(d.fileEdit==="unclassify")return await applyEdit({kind:"assign",files:ids,target:""});return await editForm(d.fileEdit,scope);}
     if(d.detailTab){detailTab=d.detailTab;renderInspector();if(detailTab==="related"&&relatedRows===null)return await loadRelated();return;}
     if(d.relatedFile!==undefined){
