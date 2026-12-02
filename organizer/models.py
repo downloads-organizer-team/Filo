@@ -81,6 +81,7 @@ class Group:
     title_kind: str = "topic"
     destination: Path | None = None
     destination_reason: str = ""
+    new_parent: Path | None = None
 
 
 @dataclass
@@ -118,6 +119,7 @@ class Study:
     group_by: str = "related"
     dedupe: bool = False
     dedupe_method: str = "trash"
+    universal: bool = False
 
 
 class ScanOptions(TypedDict):
@@ -130,6 +132,7 @@ class ScanOptions(TypedDict):
     folderMode: str
     dedupe: bool
     dedupeMethod: str
+    universal: bool
 
 
 class FileRow(TypedDict):

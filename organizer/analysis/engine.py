@@ -15,6 +15,7 @@ from organizer.analysis.refinement import refine,summarize
 from organizer.analysis.constraints import Constraints
 from organizer.analysis.eligibility import identify_files, eligible_groups
 from organizer.analysis.existing_folders import recommend
+from organizer.analysis.universal import assign_universal
 from organizer.files.storage import folder_name, plan_group_folders
 from organizer.analysis.scan_progress import tracked
 from organizer.files import feedback
@@ -113,7 +114,7 @@ def extension_study(root,roots,folder_mode,stop,status,progress=None,*,dedupe=Fa
 
 def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,
             roots=None,min_confidence=.7,folder_mode="new",group_by="related",progress=None,
-            dedupe=False,dedupe_method="trash"):
+            dedupe=False,dedupe_method="trash",universal=False):
     if dedupe_method not in ("trash","delete"):
         raise ValueError("중복 파일 처리 방식은 휴지통 이동 또는 영구 삭제 중에서 선택하세요.")
     if group_by=="extension":
@@ -124,11 +125,14 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     study.folder_mode = folder_mode
     study.dedupe = bool(dedupe)
     study.dedupe_method = dedupe_method
+    study.universal = bool(universal)
     if folder_mode == "reuse":
         recommend(study,stop,status,progress)
+    if study.universal:
+        assign_universal(study,stop,status)
     _attach_duplicates(study)
     status("이동 경로 확인 중")
     eligible_groups(study,plan_group_folders(study,mode=folder_mode,progress=progress))
     summarize(study)
-    study.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else 1,g.title,g.gid))
+    study.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else (2 if g.title_kind=="category" else 1),g.title,g.gid))
     return study

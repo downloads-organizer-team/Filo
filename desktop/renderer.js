@@ -7,7 +7,7 @@ const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-act
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="";
 let selected=new Set(),busy=false,scanBusy=false,renderId=0,toastTimer,dialogAction=null;
-let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash"};
+let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:true};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -145,7 +145,11 @@ function renderSources(){
 async function sourcesDialog(){
   const saved=await call("options");
   sourceDraft={...saved,roots:[...saved.roots]};
-  const deepOptions=[["deep","애매한 파일의 본문 일부 확인"],["covers","대표 문서 표지에서 묶음 이름 찾기"]];
+  const deepOptions=[
+    ["universal","남은 파일을 종류별로 정리 (설치 파일·압축 파일·이미지 등)"],
+    ["deep","애매한 파일의 본문 일부 확인"],
+    ["covers","대표 문서 표지에서 묶음 이름 찾기"]
+  ];
   showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 검토합니다.",
     '<div class="setup-section"><h3>정리할 위치</h3><div id="source-roots"></div>'+btn("addSource","폴더 추가","folder-simple-plus")+'<p class="muted source-note" id="new-folder-parent"></p></div>'+
     segments("group-by","묶는 기준",[["related","관련 작업별","stack"],["extension","확장자별","file-text"]],sourceDraft.groupBy||"related")+
@@ -167,7 +171,7 @@ async function sourcesDialog(){
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
       const draft={...sourceDraft,groupBy:$('[name="group-by"]:checked').value,folderMode:$('[name="folder-mode"]:checked').value,
         minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:$("#opt-covers").checked,
-        dedupe:$("#opt-dedupe").checked,dedupeMethod:$('[name="dedupe-method"]:checked').value};
+        universal:$("#opt-universal").checked,dedupe:$("#opt-dedupe").checked,dedupeMethod:$('[name="dedupe-method"]:checked').value};
       close();return scan(draft);
     });
   function describe(){
@@ -394,7 +398,9 @@ function paintTree(){
     const folderPath=isDup?"":destination?parentPath(destination.target):"";
     const count=members.filter(f=>layout.has(f.id)&&selected.has(f.id)&&!layout.get(f.id).skip).length;
     const folderTitle=isDup?g.title:destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
-    const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
+    const isCat=g?.kind==="category";
+    const baseKind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
+    const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':isCat?'<span class="tier-badge tier-category">종류</span> '+baseKind:baseKind;
     const kindOfEntry=destination?.mode==="existing"?"folder":"proposal";
     const nameControl=isDup?'<strong>'+esc(folderTitle)+'</strong>':g?'<button class="entry-title" data-entry="'+kindOfEntry+'" data-id="'+esc(id)+'"><strong class="entry-text">'+esc(folderTitle)+'</strong></button>':'<strong>미분류</strong>';
     const checkbox=g?'<input type="checkbox" data-folder-check="'+esc(id)+'" aria-label="'+esc(folderTitle)+' 폴더 선택">':"";

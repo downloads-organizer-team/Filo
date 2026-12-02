@@ -115,10 +115,21 @@ def dedupe_options():
     return True, "trash"
 
 
+def universal_option():
+    try:
+        value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
+        if isinstance(value, dict):
+            return value.get("universal") is not False
+    except (OSError,ValueError,AttributeError):
+        pass
+    return True
+
+
 def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,mode=None,group_by=None,
-                     dedupe=None,dedupe_method=None):
+                     dedupe=None,dedupe_method=None,universal=None):
     old_min,old_mode=organization_options()
     old_dedupe,old_method=dedupe_options()
+    old_universal=universal_option()
     try:
         HOME.mkdir(parents=True,exist_ok=True)
         save(HOME/"download-settings.json",dict(recursive=recursive,deep=deep,course_covers=course_covers,
@@ -127,7 +138,8 @@ def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,m
                                                folderMode=old_mode if mode is None else mode,
                                                groupBy=group_by or grouping_option(),
                                                dedupe=old_dedupe if dedupe is None else dedupe,
-                                               dedupeMethod=old_method if dedupe_method is None else dedupe_method))
+                                               dedupeMethod=old_method if dedupe_method is None else dedupe_method,
+                                               universal=old_universal if universal is None else universal))
     except OSError:pass
 
 def sample():
@@ -254,10 +266,11 @@ def check_group_paths(root, source, target, roots=None, mode="new"):
 def plan_group_folders(study, selected=None, destination=None, mode="new", *, file_ids=None, progress=None):
     if mode not in ("new","existing","reuse"):raise ValueError("대상 폴더 방식을 확인하세요.")
     if mode=="existing" and destination is None:raise ValueError("대상 폴더를 선택하세요.")
-    destination=check_directory(Path(destination) if destination is not None else study.root)
+    explicit_destination = check_directory(Path(destination)) if destination is not None else None
+    default_destination = explicit_destination or check_directory(study.root)
     roots=tuple(study.roots or [study.root])
     plan = []
-    names = set()
+    names_by_parent = defaultdict(set)
     reserved = set()
     if progress:
         total = sum(1 for g in study.groups if selected is None or g is selected
@@ -301,10 +314,18 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
                 if progress:
                     progress(len(plan), total)
             continue
+        reuse=group.destination if mode=="reuse" else None
+        move_mode="existing" if reuse or mode=="existing" else "new"
+        if move_mode=="existing":
+            parent=reuse or default_destination
+        else:
+            parent=explicit_destination if explicit_destination is not None else (group.new_parent or default_destination)
+        parent_key=os.path.normcase(str(parent))
+        names=names_by_parent[parent_key]
         base = folder_name(group.title)
         name = base
         suffix = 2
-        while name.casefold() in names or (mode!="existing" and os.path.lexists(destination/name)):
+        while name.casefold() in names or (mode!="existing" and os.path.lexists(parent/name)):
             name = f"{base} ({suffix})"
             suffix += 1
         names.add(name.casefold())
@@ -313,9 +334,6 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
         members=[f for f in group.members if file_ids is None or f.index in file_ids]
         if not members:
             continue
-        reuse=group.destination if mode=="reuse" else None
-        parent=reuse or destination
-        move_mode="existing" if reuse or mode=="existing" else "new"
         folder_id=None
         parent_error=""
         if move_mode=="existing":

@@ -30,7 +30,7 @@ class ReviewTests(unittest.TestCase):
         return paths
 
     def scan(self,**kw):
-        return self.app.scan(dict(deep=False,covers=False,folderMode="new",dedupe=False,**kw))
+        return self.app.scan(dict(deep=False,covers=False,folderMode="new",dedupe=False,universal=False,**kw))
 
     def move(self):
         self.scan()

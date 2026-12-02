@@ -24,6 +24,7 @@ from organizer.search import file_search
 def group_reason(group):
     kind=group.title_kind
     if kind=="duplicate":return group.title_note
+    if kind=="category":return group.title_note
     if group.destination_reason and group.destination:
         return group.destination_reason+" · "+group.destination.name
     if kind=="extension":return "확장자 · "+group.members[0].ext.upper()
@@ -65,14 +66,15 @@ class Desktop:
         _,deep,covers=storage.scan_options()
         minimum,mode=storage.organization_options()
         dedupe,dedupe_method=storage.dedupe_options()
+        universal=storage.universal_option()
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
                            minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
-                           dedupe=dedupe,dedupeMethod=dedupe_method)
+                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
         settings=self.options()
-        for key in ("deep","covers"):
+        for key in ("deep","covers","universal"):
             if isinstance(args.get(key),bool):settings[key]=args[key]
         dedupe,dedupe_method=storage.validate_dedupe(
             args.get("dedupe",settings["dedupe"]),
@@ -95,12 +97,13 @@ class Desktop:
             reporter.update(done,total)
         study=engine.analyze(settings["roots"][0],False,settings["deep"],check,reporter.stage,progress=progress,
                              course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,
-                             folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method)
+                             folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
+                             universal=settings["universal"])
         reporter.stage("정리 목록 준비 중")
         layout=layout_rows(storage.plan_group_folders(study,mode=mode,progress=progress))
         check()
         storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
-                                 dedupe=dedupe,dedupe_method=dedupe_method)
+                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"])
         self.study=study
         self.folder_ids={}
         for group in study.groups:
