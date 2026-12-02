@@ -199,6 +199,20 @@ def folder_score(source,folder,label_keys,example_keys,doc_freq=None,total_files
     if label_overlap or label_similar or label_single:evidence.append("폴더명")
     if exact or near:evidence.append("보관 파일명")
     if same_page:evidence.append("다운로드 출처")
+    if not (label_overlap or label_similar or label_single or same_page) and len(relevant) == 1:
+        sample = relevant[0]
+        shared = (set(source.key) | set(source.weights)) & (set(sample.key) | set(sample.weights))
+        if not shared or all(w in SINGLE_LABEL_BLOCKED for w in shared):
+            return
+        label_tokens = set(label.key)
+        source_tokens = set(source.key).union(*example_keys)
+        if not (label_tokens & source_tokens):
+            other_samples = sum(
+                1 for s in folder.samples
+                if s is not sample and not ((set(s.key) | set(s.weights)) & (set(sample.key) | set(sample.weights)))
+            )
+            if other_samples >= 5:
+                return
     if not (label_exact or label_similar or label_single or same_page) and len(label.key) >= 2:
         known_tokens = set(source.key).union(*example_keys)
         label_tokens = set(label.key)

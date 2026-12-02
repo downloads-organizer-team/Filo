@@ -158,6 +158,20 @@ class ExistingFolderRecognitionTests(unittest.TestCase):
         for f in atlas:
             self.assertNotEqual(f.group.destination if f.group else None, self.root / "아틀라스 민수")
 
+    def test_unrelated_multi_topic_folder_does_not_capture_single_sample_match(self):
+        self.create(
+            "__pycache__/helper_cli.pyc",
+            "__pycache__/alpha_mod.pyc",
+            "__pycache__/beta_mod.pyc",
+            "__pycache__/gamma_mod.pyc",
+            "__pycache__/delta_mod.pyc",
+            "__pycache__/epsilon_mod.pyc",
+            "helper_cli.py",
+        )
+        study = self.analyze_reuse()
+        py_file = next(f for f in study.files if f.name == "helper_cli.py")
+        self.assertIsNone(py_file.group)
+
 
 if __name__ == "__main__":
     unittest.main()
