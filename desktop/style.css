@@ -222,3 +222,15 @@ dialog{background:var(--surface);width:min(530px,90vw);max-height:84vh;padding:0
 .tier-filters{display:flex;flex-wrap:wrap;gap:6px;padding:6px 12px 2px}
 .tier-chip{border:1px solid var(--border,rgba(128,128,128,.25));background:transparent;color:inherit;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
 .tier-chip.active{background:var(--accent,#6854d5);border-color:var(--accent,#6854d5);color:#fff;font-weight:600}
+#extra-options{margin-top:6px}
+#extra-options>summary{cursor:pointer;font-weight:650;font-size:13.5px;padding:6px 4px;border-radius:6px;user-select:none;list-style-position:inside}
+#extra-options>summary:hover{background:var(--hover)}
+.extra-card{margin-top:8px;padding:2px 14px;border:1px solid var(--line);border-radius:10px;background:var(--bg)}
+.extra-card .setting{padding:11px 0;gap:14px;cursor:pointer;justify-content:space-between}
+.extra-card .setting:last-child,.extra-card.ext-only .setting{border-bottom:0}
+.extra-card .setting strong{display:block;font-size:13.5px;font-weight:600;line-height:1.35}
+.extra-card .setting small{font-size:12px;line-height:1.45;margin-top:3px}
+.setting input.toggle{appearance:none;-webkit-appearance:none;flex:none;width:38px;height:22px;margin:0;border-radius:999px;background:var(--line);position:relative;cursor:pointer;transition:background .16s ease}
+.setting input.toggle::after{content:"";position:absolute;top:3px;left:3px;width:16px;height:16px;border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.22);transition:transform .16s ease}
+.setting input.toggle:checked{background:var(--purple)}
+.setting input.toggle:checked::after{transform:translateX(16px)}
