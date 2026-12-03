@@ -83,3 +83,11 @@ python packaging/build_windows.py --electron electron-v45.3.3-win32-x64.zip --py
 | 리뷰 요청 | 팀원이 집중해서 볼 부분을 짚어 줍니다. 예를 들어 “동명 파일을 건너뛴 뒤 복원할 때도 원본이 유지되는지 봐 주세요.”처럼 적습니다. |
 
 리뷰어는 PR에 적힌 예제를 따라 해 보고, 결과가 다르면 사용한 설정과 관찰한 동작을 댓글에 남깁니다. 작성자는 수정한 커밋과 다시 확인한 결과를 같은 대화에 남기면 다음 리뷰어가 이어서 확인할 수 있습니다.
+
+## Codex로 이슈와 PR 검토하기
+
+저장소를 Codex에서 열고 `$filo-maintainer`에 이슈 또는 PR 검토를 요청할 수 있습니다. 스킬은 이슈의 제보 버전과 현재 코드를 대조하고, 연결된 PR이 있으면 해당 PR에서 합격 조건을 검증합니다. 새로 구현할 때는 전용 브랜치와 작업 기록을 사용합니다. [유지보수 스킬](.agents/skills/filo-maintainer/SKILL.md)
+
+정기적으로 사용할 때는 한 대의 실행 PC에서 같은 SQLite 작업 기록을 사용하도록 Codex 예약 작업을 설정합니다. GitHub CLI는 팀 계정으로 인증해 둡니다. Windows 테스트는 GitHub Actions가 실행하고 비밀정보 검사는 GitGuardian GitHub 앱이 담당합니다. GitGuardian의 모니터링 대상에 이 저장소를 포함하고 PR 검사를 켜야 결과가 도착합니다. [GitGuardian PR 검사 설정](https://docs.gitguardian.com/internal-monitoring/prevent/detect-secrets-in-real-time-in-github)
+
+자동 병합을 허용한 작업은 실제 검사 결과와 최신 커밋에 대한 다른 팀원의 승인을 확인한 뒤 squash 병합합니다. 새 커밋이 올라오면 다시 검토합니다.
