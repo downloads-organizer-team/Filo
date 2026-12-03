@@ -1,6 +1,104 @@
-"""Complete-link agglomeration with a reciprocal nearest-neighbour chain."""
+"""Complete-link agglomeration with a reciprocal nearest-neighbour chain + rare-topic sibling merge."""
+from collections import Counter
 from organizer.analysis.profiles import profile_for
+from organizer.analysis.readers import SESSION_LABEL
+from organizer.analysis.similarity import GENERIC_TOPIC_BLOCK, task_conflict
 from organizer.analysis.topics import activity_relation
+
+
+def _is_rare_project_token(study, token, rare_cap):
+    if token in GENERIC_TOPIC_BLOCK or token.isdecimal() or SESSION_LABEL.fullmatch(token):
+        return False
+    has_ko = any('\uac00' <= ch <= '\ud7a3' for ch in token)
+    if (has_ko and len(token) < 2) or (not has_ko and len(token) < 3):
+        return False
+    return 2 <= study.token_df.get(token, 0) <= rare_cap
+
+
+def _signature_rare_tokens(study, cluster, rare_cap):
+    counts = Counter(w for i in cluster for w in study.vectors[i].literal)
+    need = max(2, int(0.80 * len(cluster) + 0.9999))
+    return {w for w, c in counts.items() if c >= need and _is_rare_project_token(study, w, rare_cap)}
+
+
+def _cluster_years(study, cluster):
+    return {study.files[i].year for i in cluster if study.files[i].year}
+
+
+def _compatible_merge(study, c1, c2, rules):
+    y1, y2 = _cluster_years(study, c1), _cluster_years(study, c2)
+    if len(y1) == 1 and len(y2) == 1 and y1 != y2:
+        return False
+    for i in c1:
+        for j in c2:
+            if not rules.allowed(i, j):
+                return False
+            if activity_relation(study.activities[i], study.activities[j]) < 0:
+                return False
+            if task_conflict(study, i, j):
+                return False
+    return True
+
+
+def _mean_cross_sim(study, c1, c2):
+    total = sum(study.matrix[i][j] for i in c1 for j in c2)
+    return total / (len(c1) * len(c2))
+
+
+def merge_sibling_clusters(study, clusters, rules):
+    """Merge fragmented sibling clusters sharing a rare project token, then pull matching singletons."""
+    if not clusters:
+        return clusters
+    rare_cap = min(40, max(2, int(0.15 * len(study.files))))
+    merge_floor = max(34, round(100 * (profile_for(study.min_confidence).cutoff - 0.12)))
+    working = [list(c) for c in clusters]
+
+    while True:
+        sigs = [_signature_rare_tokens(study, c, rare_cap) for c in working]
+        best_pair = None
+        best_score = merge_floor - 1e-9
+        for a in range(len(working)):
+            if not sigs[a]:
+                continue
+            for b in range(a + 1, len(working)):
+                if not sigs[b] or sigs[a].isdisjoint(sigs[b]):
+                    continue
+                if not _compatible_merge(study, working[a], working[b], rules):
+                    continue
+                score = _mean_cross_sim(study, working[a], working[b])
+                if score > best_score:
+                    best_score = score
+                    best_pair = (a, b)
+        if best_pair is None:
+            break
+        a, b = best_pair
+        working[a].extend(working[b])
+        working.pop(b)
+
+    # Pull orphan singleton files that share a cluster's rare signature token and match unambiguously.
+    assigned = {i for c in working for i in c}
+    sigs = [_signature_rare_tokens(study, c, rare_cap) for c in working]
+    for f in study.files:
+        k = f.index
+        if k in assigned or f.hold_reason or k in rules.fixed or k in rules.hold:
+            continue
+        f_tokens = set(study.vectors[k].literal.keys())
+        if not f_tokens:
+            continue
+        matches = []
+        for idx, c in enumerate(working):
+            if len(c) < 2 or not sigs[idx] or sigs[idx].isdisjoint(f_tokens):
+                continue
+            if not _compatible_merge(study, [k], c, rules):
+                continue
+            score = _mean_cross_sim(study, [k], c)
+            if score >= merge_floor:
+                matches.append((score, idx))
+        if len(matches) == 1:
+            working[matches[0][1]].append(k)
+            assigned.add(k)
+
+    return [sorted(c) for c in working]
 
 
 def supported_pair(study,i,j):
@@ -56,5 +154,6 @@ def agglomerate(study,rules,stop,status=lambda text:None,progress=None):
             continue
         if progress:
             progress(count-len(active),count)
-    return [sorted(u) for u in result if len(u)>2 or any(i in rules.fixed for i in u)
-            or (len(u)==2 and (any(i in rules.separate for i in u) or supported_pair(study,*u)))]
+    raw = [sorted(u) for u in result if len(u)>2 or any(i in rules.fixed for i in u)
+           or (len(u)==2 and (any(i in rules.separate for i in u) or supported_pair(study,*u)))]
+    return merge_sibling_clusters(study, raw, rules)

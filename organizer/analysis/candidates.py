@@ -26,6 +26,8 @@ def assign_title(study,group,rules,read_covers=False):
         group.title,group.title_note=rules.names[group.gid],"사용자가 지정한 그룹 이름"
         group.title_kind="manual"
         return
+    if group.title_kind=="header" and group.title:
+        return
     activities=[study.activities[f.index] for f in group.members]
     named_activity=all(activities) and len({a.title.casefold() for a in activities})==1
     if named_activity:

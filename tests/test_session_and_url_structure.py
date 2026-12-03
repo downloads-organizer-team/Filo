@@ -17,7 +17,7 @@ class SessionAndUrlStructureTests(unittest.TestCase):
         self.tmp = TemporaryDirectory()
         self.home = Path(self.tmp.name) / "home"
         self.home.mkdir()
-        self.root = Path(self.tmp.name) / "inbox"
+        self.root = Path(self.tmp.name) / "downloads_test"
         self.root.mkdir()
         self.p1 = patch.object(storage, "HOME", self.home)
         self.p1.start()
@@ -178,6 +178,96 @@ class SessionAndUrlStructureTests(unittest.TestCase):
         self.assertLessEqual(counts[0], counts[1])
         self.assertLessEqual(counts[1], counts[2])
         self.assertGreaterEqual(counts[1], 3)
+
+    def test_sibling_project_clusters_merge_into_one_folder(self):
+        base = 1762900000.0
+        # Background unrelated files so NovaCore is a rare project token (<= 5% DF, as in a real Downloads folder)
+        for idx in range(210):
+            self._touch(f"misc_item_{idx}_unrelated.txt", base - (idx + 5) * 86400)
+        # Spread across different days so timestamp sessions do not fire; purely filename-driven.
+        files = [
+            "team1_NovaCore_proposal_script.txt",
+            "team1_NovaCore_proposal_deck.pdf",
+            "team1_NovaCore_proposal_deck.pptx",
+            "team1_NovaCore_final_deck.pptx",
+            "NovaCore_midterm.pdf",
+            "NovaCore.pdf",
+            "NovaCore_Architecture.pptx",
+            "NovaCore_Architecture (1).pptx",
+            "NovaCore_project_plan.docx",
+            "NovaCore_project_plan.txt",
+            "team1_NovaCore_demo_video.mp4",
+        ]
+        for idx, name in enumerate(files):
+            self._touch(name, base + idx * 86400)
+        s = engine.analyze(self.root, deep=False, min_confidence=0.7)
+        by_name = {f.name: f for f in s.files}
+        grp = by_name["NovaCore.pdf"].group
+        self.assertIsNotNone(grp)
+        members = {f.name for f in grp.members}
+        # All key facets (proposal, final, architecture, project_plan) merge into ONE unified folder
+        for key in ("team1_NovaCore_proposal_deck.pdf", "NovaCore_Architecture.pptx",
+                    "NovaCore_project_plan.docx", "team1_NovaCore_final_deck.pptx"):
+            self.assertIn(key, members)
+        novacore_groups = [g for g in s.groups if any("NovaCore" in m.name for m in g.members)]
+        self.assertEqual(len(novacore_groups), 1)
+
+    def test_task_conflict_not_triggered_when_prefix_shared_and_ghost_two_file_no_veto(self):
+        base = 1763000000.0
+        for idx in range(70):
+            self._touch(f"other_doc_{idx}_noise.txt", base - (idx + 5) * 86400)
+        files = [
+            "RDS_ToolMatrix_clean.xlsx",
+            "RDS_ToolMatrix_revised.xlsx",
+            "RDS_ToolMatrix_survey.xlsx",
+            "ToolMatrix (1).xlsx",
+            "ToolMatrix (2).xlsx",
+            "ToolMatrix final.xlsx",
+            "ToolMatrix.xlsx",
+            "ToolMatrix_AWS_layer.xlsx",
+            "ToolMatrix_criteria.xlsx",
+        ]
+        for idx, name in enumerate(files):
+            self._touch(name, base + idx * 86400)
+        s = engine.analyze(self.root, deep=False, min_confidence=0.7)
+        by_name = {f.name: f for f in s.files}
+        grp = by_name["ToolMatrix.xlsx"].group
+        self.assertIsNotNone(grp)
+        self.assertEqual({f.name for f in grp.members}, set(files))
+
+    def test_cover_page_repeated_header_groups_multitopic_chapters(self):
+        base = 1763100000.0
+        lang_docs = [
+            "chap.1 intro_syntax.pdf",
+            "chap.2 control_flow.pdf",
+            "chap.3 loops_exceptions.pdf",
+            "chap.4 classes_objects.pdf",
+        ]
+        kernel_docs = [
+            "chap.1 kernel_boot.pdf",
+            "chap.3 process_mgmt.pdf",
+            "chap.5 cpu_scheduling.pdf",
+        ]
+        for idx, name in enumerate(lang_docs + kernel_docs):
+            self._touch(name, base + idx * 86400)
+
+        def fake_pdf(path, *, cover_only=False):
+            if path.name in lang_docs:
+                return f"LangGuide\nChapter {path.name}\nAuthor"
+            return f"KernelGuide\nChapter {path.name}\nAuthor"
+
+        # With deep=False, cover header reader is NOT invoked.
+        with patch("organizer.analysis.readers.pdf", side_effect=fake_pdf) as m_pdf:
+            s_off = engine.analyze(self.root, deep=False, min_confidence=0.7)
+            m_pdf.assert_not_called()
+            self.assertEqual(len(s_off.groups), 0)
+
+        # With deep=True, unclassified numbered docs cleanly split by Page-1 repeated header.
+        with patch("organizer.analysis.readers.pdf", side_effect=fake_pdf):
+            s_on = engine.analyze(self.root, deep=True, min_confidence=0.7)
+        by_title = {g.title: {f.name for f in g.members} for g in s_on.groups}
+        self.assertEqual(by_title.get("LangGuide"), set(lang_docs))
+        self.assertEqual(by_title.get("KernelGuide"), set(kernel_docs))
 
 
 if __name__ == "__main__":

@@ -24,7 +24,7 @@ class Ranking:
 def affinity_floor(minimum):
     return profile_for(minimum).affinity_floor
 
-def rank(study,f,groups,rules):
+def rank(study,f,groups,rules,*,skip_small_competitors=False):
     candidates=[]
     for g in groups:
         others=[m for m in g.members if m is not f]
@@ -36,7 +36,15 @@ def rank(study,f,groups,rules):
         candidates.append((.65*average+.35*nearest,nearest,g))
     if not candidates:return Ranking()
     candidates.sort(key=lambda x:-x[0])
-    best,nearest,g=candidates[0];margin=best-(candidates[1][0] if len(candidates)>1 else 0)
+    best,nearest,g=candidates[0]
+    best_viable=skip_small_competitors and (len(g.members)>=3 or any(m.index in rules.fixed for m in g.members))
+    runner=0
+    for score,_,cg in candidates[1:]:
+        if best_viable and len(cg.members)<3 and not any(m.index in rules.fixed for m in cg.members):
+            continue
+        runner=score
+        break
+    margin=best-runner
     core=g.cohesion if len(g.members)>1 else nearest
     conf=.44*best+.20*nearest+.18*core+.18*min(1,margin/.30)
     return Ranking(g,best,margin,nearest,core,conf)
@@ -56,12 +64,12 @@ def detect(study,groups,rules,progress=None):
             f.note="저장한 소속 또는 같은 그룹 관계를 적용했습니다." if f.group else "사용자가 미분류로 확정했습니다."
             f.evidence="직접 지정한 소속은 추천 신뢰도 계산에서 제외합니다."
             continue
-        r=rank(study,f,groups,rules);f.confidence=r.confidence;f.evidence=r.describe()
+        r=rank(study,f,groups,rules,skip_small_competitors=True);f.confidence=r.confidence;f.evidence=r.describe()
         if r.qualifies(study.min_confidence) and r.group is not None and owners.get(f.index) is r.group:
             f.group=r.group;f.first_band="높음";f.state="1차 추천";f.note="이름과 이웃 파일의 관계가 같은 묶음을 지지합니다."
             if any(m is not f and study.source_pages[f.index] and study.source_pages[f.index]==study.source_pages[m.index] for m in f.group.members):
                 f.note="같은 출처 페이지에서 받은 파일들과 관련성이 높습니다."
-        elif groups and ((r.neighbor>=.45 if study.vectors[f.index].literal else r.affinity>=.23) or (not study.vectors[f.index].literal and f.ext in SUPPORTED and
+        elif groups and ((r.neighbor>=.50 if study.vectors[f.index].literal else r.affinity>=.23) or (not study.vectors[f.index].literal and f.ext in SUPPORTED and
                 any(m is not f and rules.allowed(f.index,m.index) and
                     ((f.path.parent==m.path.parent and f.modified and m.modified and abs(f.modified-m.modified)<=172800) or
                      (f.download.directory and f.host==m.host and f.download.directory==m.download.directory))

@@ -81,7 +81,17 @@ def task_conflict(s,i,j):
         return relation < 0
     x,y=s.task_prefixes[i],s.task_prefixes[j]
     a,b=s.files[i],s.files[j]
-    return bool(x and y and (x!=y or (a.year and b.year and a.year!=b.year)))
+    if not (x and y):
+        return False
+    if a.year and b.year and a.year!=b.year:
+        return True
+    if x==y:
+        return False
+    # If one prefix appears inside the other file's tokens (e.g. RDS_도구_적합표 vs 도구_적합표_AWS),
+    # they are sub-facets of the same project rather than competing projects.
+    if x in b.tokens or y in a.tokens:
+        return False
+    return True
 
 def _timing_score(a, b, dl_a, dl_b, is_bulk):
     """5-level temporal proximity score (<=3m, <=15m, <=3h, <=24h, >24h)."""
@@ -148,14 +158,19 @@ def compare(s,i,j,details=False):
     if variant and not (same_dir or timing >= 0.20 or source_page):task=False
     if task:base+=(1-base)*(.68 if variant else .55)
     version=bool((a.versions or b.versions) and a.normalized==b.normalized and s.vectors[i].literal)
-    if lex >= profile.rare_lex:
+    if lex >= min(0.18, profile.rare_lex):
         n_files = max(1, len(s.files))
-        shared_literal = s.vectors[i].literal.keys() & s.vectors[j].literal.keys()
+        shared_literal = va.literal.keys() & vb.literal.keys()
         has_rare_topic = any(
-            w not in GENERIC_TOPIC_BLOCK and 2 <= s.token_df.get(w, 0) and (s.token_df.get(w, 0) / n_files) <= 0.15
+            w not in GENERIC_TOPIC_BLOCK
+            and 2 <= s.token_df.get(w, 0)
+            and (
+                (lex >= profile.rare_lex and (s.token_df.get(w, 0) / n_files) <= 0.15)
+                or (lex >= 0.18 and (s.token_df.get(w, 0) / n_files) <= 0.05)
+            )
             for w in shared_literal
         )
-        if has_rare_topic and (same_dir or source_page or timing >= 0.20 or seq or a.ext == b.ext):
+        if has_rare_topic and (a.path.parent == b.path.parent or same_dir or source_page or timing >= 0.20 or seq or a.ext == b.ext):
             base = max(base, 0.54 + 0.30 * lex)
     raw_context=(.06*seq + .045*same_dir + .08*timing + .02*host
                  + .015*bool(host and a.download.directory and a.download.directory==b.download.directory)
