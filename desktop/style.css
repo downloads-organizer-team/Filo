@@ -216,7 +216,6 @@ dialog{background:var(--surface);width:min(530px,90vw);max-height:84vh;padding:0
 }
 [data-theme="dark"] .tier-duplicate{background:rgba(251,191,36,.18);color:#fbbf24}
 [data-theme="dark"] .tier-category{background:rgba(167,139,250,.18);color:#c4b5fd}
-.extra-actions{margin-top:10px}
 .inspector-file .shell-icon{width:32px;height:32px;font-size:28px;flex-shrink:0;object-fit:contain}
 .delete-warning{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:rgba(220,38,38,.12);color:#b91c1c;font-weight:600;font-size:13px}
 [data-theme="dark"] .delete-warning{background:rgba(248,113,113,.16);color:#fca5a5}

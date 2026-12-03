@@ -6,7 +6,7 @@ const {createInterface} = require("node:readline");
 const path = require("node:path");
 
 const root = path.dirname(__dirname);
-const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","review","matrix","pair","preview","execute","edit","cover","openDownloads","bridge","beginRename","renameEntry","doubleClickTime"]);
+const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","review","matrix","pair","preview","execute","edit","cover","openDownloads","beginRename","renameEntry","doubleClickTime"]);
 const pending = new Map();
 const iconCache = new Map();
 const searchRows = new Map();
@@ -176,7 +176,6 @@ ipcMain.handle("desktop",async(event,action,args={})=>{
         searchRows.set(row.id,row);
       });
     }
-    if (action==="bridge" && reply.ok) clipboard.writeText(reply.value);
     return reply;
   } finally {if (writes) mutating=false;}
 });

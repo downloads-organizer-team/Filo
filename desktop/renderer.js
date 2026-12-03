@@ -151,40 +151,46 @@ async function sourcesDialog(){
   const saved=await call("options");
   sourceDraft={...saved,roots:[...saved.roots]};
   const dedupeCurrent=sourceDraft.dedupe===false?"off":(sourceDraft.dedupeMethod==="delete"?"delete":"trash");
-  showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 검토합니다.",
+  const isExt=sourceDraft.groupBy==="extension";
+  showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 관련 작업별로 정리합니다.",
     '<div class="setup-section"><h3>정리할 위치</h3><div id="source-roots"></div>'+btn("addSource","폴더 추가","folder-simple-plus")+'<p class="muted source-note" id="new-folder-parent"></p></div>'+
-    segments("group-by","묶는 기준",[["related","관련 작업별","stack"],["extension","확장자별","file-text"]],sourceDraft.groupBy||"related")+
-    '<p class="muted choice-note" id="group-help"></p>'+
+    segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
+    '<p class="muted choice-note" id="min-description"></p>'+
     segments("folder-mode","정리할 폴더",[["reuse","기존 폴더 활용","folder-open"],["new","새 폴더로만 정리","folder-simple-plus"]],sourceDraft.folderMode)+
     '<p class="muted choice-note" id="folder-help"></p>'+
     segments("dedupe-mode","중복 파일 정리",[["off","안 함","minus-circle"],["trash","휴지통 이동","trash"],["delete","영구 삭제","warning"]],dedupeCurrent)+
     '<p class="muted choice-note" id="dedupe-help"></p>'+
-    '<details class="setup-section" id="extra-options"><summary>추가 옵션</summary>'+
-      segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
-      '<p class="muted choice-note" id="min-description"></p>'+
-      '<label class="setting">애매한 파일의 본문 일부 확인<input type="checkbox" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
-      '<label class="setting">남은 파일을 종류별로 정리<input type="checkbox" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
-      '<div class="extra-actions">'+btn("bridge","브라우저 출처 연결","plugs-connected")+'</div>'+
+    '<details class="setup-section" id="extra-options"'+(isExt?" open":"")+'><summary>추가 옵션</summary>'+
+      '<label class="setting">확장자별로만 정리<input type="checkbox" id="opt-extension" '+(isExt?"checked":"")+'></label>'+
+      '<p class="muted choice-note" id="extension-help"></p>'+
+      '<label class="setting" id="wrap-universal">남은 파일을 종류별로 정리<input type="checkbox" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
+      '<label class="setting" id="wrap-deep">애매한 파일의 본문 일부 확인<input type="checkbox" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
     '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
       const dedupeChoice=$('[name="dedupe-mode"]:checked').value;
-      const draft={...sourceDraft,groupBy:$('[name="group-by"]:checked').value,folderMode:$('[name="folder-mode"]:checked').value,
-        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:false,
-        universal:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
+      const byExtension=$("#opt-extension").checked;
+      const draft={...sourceDraft,groupBy:byExtension?"extension":"related",folderMode:$('[name="folder-mode"]:checked').value,
+        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:byExtension?false:$("#opt-deep").checked,covers:false,
+        universal:byExtension?false:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
       close();return scan(draft);
     });
   function describe(){
-    const byExtension=$('[name="group-by"]:checked').value==="extension";
-    $("#extra-options").hidden=byExtension;
+    const byExtension=$("#opt-extension").checked;
+    $("#min-confidence").hidden=byExtension;
+    $("#min-description").hidden=byExtension;
+    $("#wrap-universal").hidden=byExtension;
+    $("#wrap-deep").hidden=byExtension;
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
-    $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 출처 페이지 단서로 같은 작업에 쓰인 파일을 찾습니다.";
+    $("#extension-help").textContent=byExtension
+      ?"다른 분석 없이 PDF, HWP, ZIP처럼 같은 확장자의 파일만 한 폴더에 모읍니다."
+      :"켜면 작업별 분석을 끄고 확장자별로만 분류합니다.";
     $("#folder-help").textContent=$('[name="folder-mode"]:checked').value==="reuse"
       ?"이름이나 안에 있는 파일이 잘 맞으면 기존 폴더에 추가합니다.":"선택한 파일끼리 새 폴더를 만듭니다.";
     const dm=$('[name="dedupe-mode"]:checked').value;
     $("#dedupe-help").textContent=dm==="off"?"내용이 같은 사본을 원래 위치에 그대로 둡니다.":dm==="delete"
       ?"SHA-256이 같은 사본을 대표 1개만 남기고 영구 삭제합니다. 되돌릴 수 없습니다.":"SHA-256이 같은 사본을 대표 1개만 남기고 Windows 휴지통으로 보냅니다.";
   }
-  for(const id of ["#group-by","#min-confidence","#folder-mode","#dedupe-mode"])$(id).onchange=describe;
+  for(const id of ["#opt-extension","#min-confidence","#folder-mode","#dedupe-mode"])$(id).onchange=describe;
   describe();renderSources();
 }
 async function addSource(){
@@ -818,10 +824,6 @@ async function action(key){
     case "retryDetail":return detail(activeId);
     case "confirmCourse":return editForm("course",scope);
     case "submitDialog":{const fn=dialogAction;if(fn){const b=$('[data-action="submitDialog"]');if(b)b.disabled=true;try{await fn();}finally{if(b?.isConnected)b.disabled=false;}}return;}
-
-
-    case "bridge":{const p=await call("bridge");showDialog("브라우저 출처 연결","확장 폴더 경로를 복사했어요.",
-      '<p class="muted">Edge 또는 Chrome의 확장 관리에서 개발자 모드를 켜고 ‘압축 풀린 파일 로드’를 선택하세요. 아래 폴더를 지정한 뒤 다운로드한 웹페이지에서 확장 아이콘을 눌러 ‘이 사이트 연결’을 선택하세요. HTTPS 사이트의 페이지 제목과 출처를 이 PC에 기록합니다.</p><p class="preview-path" style="margin-top:12px">'+esc(p)+'</p>');return;}
   }
 }
 document.addEventListener("click",async e=>{
