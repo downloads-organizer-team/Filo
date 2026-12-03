@@ -198,7 +198,7 @@ function createWindow() {
   window.webContents.on("will-navigate",event=>event.preventDefault());
   window.once("ready-to-show",()=>window.show());
   window.on("close",event=>{
-    if(mutating){event.preventDefault();window.webContents.send("scan-status","파일 이동을 마친 뒤 창을 닫을 수 있어요.");}
+    if(mutating){event.preventDefault();window.webContents.send("scan-status",{toast:"파일 처리를 마친 뒤 창을 닫을 수 있어요."});}
   });
   window.loadFile(path.join(__dirname,"index.html"));
 }

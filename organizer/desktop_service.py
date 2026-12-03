@@ -10,7 +10,7 @@ from typing import Literal, overload
 from uuid import uuid4
 
 from organizer.analysis import engine
-from organizer.analysis.scan_progress import ScanProgress
+from organizer.analysis.scan_progress import ScanProgress, TaskProgress, item_work
 from organizer.files import feedback
 from organizer.files import storage
 from organizer.files import entry_names
@@ -258,26 +258,63 @@ class Desktop:
     def preview(self,args) -> MovePreview:
         kind=args.get("kind","organize");token=uuid4().hex
         self.plan=None
+        cancel_msg="되돌리기 작업을 취소했습니다." if kind=="undo" else "작업을 취소했습니다."
+        def check():
+            if self.cancel.is_set():raise InterruptedError(cancel_msg)
+        check()
+        reporter=TaskProgress(self.status,phase="check",cancelable=True)
         if kind=="undo":
             log,records=storage.history_batch(args["batch"]) if "batch" in args else storage.latest()
             if not log:raise ValueError("되돌릴 이동 기록이 없습니다.")
             rows=[]
             indices=set()
             blocked=[]
-            for i,r in enumerate(records):
+            blocked_rows=[]
+            targets=[
+                (i,r) for i,r in enumerate(records)
+                if r["status"] in ("trashed","deleted") or storage.pending(r)
+            ]
+            works=[
+                item_work(
+                    int(r.get("size",0)),
+                    hash_reads=0 if r["status"] in ("trashed","deleted") else 1,
+                    io_ops=1,
+                )
+                for _,r in targets
+            ]
+            total_work=sum(works)
+            total_files=len(targets)
+            if total_files:
+                reporter.start("되돌릴 파일과 경로 확인 중",total_work,total_files,phase="check",cancelable=True)
+            done_work=0
+            for idx,((i,r),work) in enumerate(zip(targets,works)):
+                check()
+                read_bytes=0
+                def on_chunk(size):
+                    nonlocal read_bytes
+                    check()
+                    read_bytes+=size
+                    reporter.update(done_work+min(read_bytes,max(0,work-1)),total_work,idx,total_files)
+                chunk_cb=on_chunk if int(r.get("size",0))>1024*1024 else None
                 if r["status"] in ("trashed","deleted"):
-                    reason=storage.restore_reason(r)
+                    reason=storage.restore_reason(r,check=check)
                     action="trash" if r["status"]=="trashed" else "delete"
                     rows.append(MoveRow(name=Path(r["src"]).name,source=r["src"],target=r.get("representative") or r["dst"],skip=reason,action=action))
-                    blocked.append(storage.result_line(dict(r,reason=reason),undoing=True))
-                elif storage.pending(r):
-                    reason=storage.restore_reason(r)
+                    item_row=dict(r,reason=reason)
+                    blocked.append(storage.result_line(item_row,undoing=True))
+                    blocked_rows.append(item_row)
+                else:
+                    reason=storage.restore_reason(r,check=check,on_chunk=chunk_cb)
                     rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason,action="move"))
                     if reason:
-                        blocked.append(storage.result_line(dict(r,reason=reason),undoing=True))
+                        item_row=dict(r,reason=reason)
+                        blocked.append(storage.result_line(item_row,undoing=True))
+                        blocked_rows.append(item_row)
                     else:
                         indices.add(i)
-            plan=(log,indices,blocked)
+                done_work+=work
+                reporter.update(done_work,total_work,idx+1,total_files)
+            plan=(log,indices,blocked,blocked_rows)
         else:
             s=self.study
             if kind=="organize":
@@ -288,20 +325,31 @@ class Desktop:
                                         tuple(s.roots or [s.root]),destination,"existing",tuple(storage.file_identity(destination)))
                       for f in self.selected(args)]
             else:raise ValueError("지원하지 않는 작업입니다.")
-            plan=storage.confirm_plan(plan)
+            total_work=sum(storage._plan_item_work(item,hash_reads=1,io_ops=1) for item in plan)
+            if plan:
+                reporter.start("선택한 파일과 이동 경로 확인 중",total_work,len(plan),phase="check",cancelable=True)
+            plan=storage.confirm_plan(plan,check=check,progress=reporter.update)
             rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip,
                           action=p.mode if p.mode in ("trash","delete") else "move") for p in plan]
+        check()
         self.plan=(token,kind,plan)
         return MovePreview(token=token,rows=rows)
 
     def execute(self,args):
         if not self.plan or self.plan[0]!=args.get("token"):raise ValueError("미리보기를 다시 여세요.")
         _,kind,plan=self.plan;self.plan=None
+        detailed=args.get("detailed") is True
+        reporter=TaskProgress(self.status,phase="execute",cancelable=True)
         if kind=="undo":
-            log,indices,blocked=plan
-            return storage.undo(log,indices)+blocked
+            log,indices,blocked,blocked_rows=plan
+            if detailed:
+                return storage.undo(log,indices,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                    return_details=True,blocked_rows=blocked_rows)
+            return storage.undo(log,indices,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                return_details=False)+blocked
         if feedback.load([]).revision!=self.study.revision:raise ValueError("그룹이 변경됐습니다. 다시 분석하세요.")
-        return storage.move_files(plan)
+        return storage.move_files(plan,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                  return_details=detailed,kind=kind)
 
     @overload
     def run(self,action:Literal["scan"],args) -> ScanResult: ...
@@ -420,12 +468,12 @@ def main():
     Thread(target=receive,daemon=True).start()
     while (req:=pending.get()) is not None:
         try:
-            if req["action"] in ("scan","search"):desk.cancel.clear()
+            if req["action"] in ("scan","search","preview","execute"):desk.cancel.clear()
             value=desk.run(req["action"],req.get("args",{}))
             emit(dict(id=req["id"],ok=True,value=value))
         except Exception as exc:
-            emit(dict(id=req["id"],ok=False,error=str(exc) or type(exc).__name__,
-                      code="courseConflict" if isinstance(exc,feedback.CourseConflict) else "error"))
+            code="cancelled" if isinstance(exc,InterruptedError) else "courseConflict" if isinstance(exc,feedback.CourseConflict) else "error"
+            emit(dict(id=req["id"],ok=False,error=str(exc) or type(exc).__name__,code=code))
     search_thread.join()
 
 if __name__=="__main__":main()
