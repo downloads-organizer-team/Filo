@@ -1,18 +1,23 @@
 """Complete-link agglomeration with a reciprocal nearest-neighbour chain."""
-from organizer.analysis.confidence import affinity_floor
+from organizer.analysis.profiles import profile_for
 from organizer.analysis.topics import activity_relation
 
 
 def supported_pair(study,i,j):
+    url_sim = study.url_index.relation(i, j)[0] if study.url_index else 0.0
+    same_session = (study.session_ids and study.session_ids[i] is not None
+                    and study.session_ids[i] == study.session_ids[j])
     return (activity_relation(study.activities[i],study.activities[j])==1
             or study.opaque_formats[i] and study.opaque_formats[j]
             or study.task_prefixes[i] and study.task_prefixes[i]==study.task_prefixes[j]
             or (study.series_ids[i] is not None and study.series_ids[i]==study.series_ids[j])
+            or same_session
+            or url_sim >= 0.45
             or (study.source_pages[i] and study.source_pages[i]==study.source_pages[j])
             or not study.vectors[i].literal.keys().isdisjoint(study.vectors[j].literal))
 
 def agglomerate(study,rules,stop,status=lambda text:None,progress=None):
-    cutoff=round(100*affinity_floor(study.min_confidence))
+    cutoff=round(100*profile_for(study.min_confidence).cutoff)
     units=[remaining for unit in rules.units.values() if (remaining:=[i for i in unit if i not in rules.hold])]
     count=len(units)
     status("군집 간 거리 계산 중")

@@ -122,6 +122,13 @@ class Study:
     dedupe_method: str = "trash"
     universal: bool = False
     last_plan: list = field(default_factory=list, repr=False)
+    profile: object = field(default=None, repr=False)
+    url_index: object = field(default=None, repr=False)
+    session_ids: list[int | None] = field(default_factory=list, repr=False)
+    bulk_noise: set[int] = field(default_factory=set, repr=False)
+    folder_spans: dict[str, float] = field(default_factory=dict, repr=False)
+    flat_folder: list[bool] = field(default_factory=list, repr=False)
+    effective_ts: list[float] = field(default_factory=list, repr=False)
 
 
 class ScanOptions(TypedDict):

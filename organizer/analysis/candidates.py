@@ -96,6 +96,20 @@ def assign_title(study,group,rules,read_covers=False):
             host=group.members[0].host
             group.title=f"{host} 첨부 자료" if host else "출처별 자료"
             group.title_note="같은 출처 페이지에서 함께 받은 파일"
+        elif study.session_ids and len({study.session_ids[f.index] for f in group.members if study.session_ids[f.index] is not None})==1 and all(study.session_ids[f.index] is not None for f in group.members):
+            from datetime import datetime
+            host=next((f.host for f in group.members if f.host),"")
+            ts=min((f.created or f.modified for f in group.members if (f.created or f.modified)),default=0)
+            date_tag=datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else ""
+            if topics:
+                group.title=" · ".join(topics)
+            elif host:
+                group.title=f"{host} 작업 묶음"
+            elif date_tag:
+                group.title=f"{date_tag} 작업 묶음"
+            else:
+                group.title="연속 작업 묶음"
+            group.title_note="같은 시간대에 연속으로 저장된 작업 묶음"
         else:
             group.title=" · ".join(topics) or "이름 미정"
             group.title_note="임시 이름 · 그룹 이름을 직접 정할 수 있어요"

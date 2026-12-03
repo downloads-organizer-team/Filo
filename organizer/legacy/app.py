@@ -121,29 +121,9 @@ class App:
         runbar.pack(fill="x",pady=(8,0))
         self.rescan=button(runbar,"다시 분석",self.analyze,dark=True)
         self.rescan.pack(side="left",fill="x",expand=True)
-        self.connect_lms=button(tools,"브라우저 출처 연결",self.setup_lms,dark=True)
-        self.connect_lms.pack(fill="x",pady=(5,0))
         self.cancel=button(runbar,"취소",self.stop.set,dark=True)
         self.status=label(rail,"준비 중",9,False,RAIL_TEXT,NAVY,wraplength=self.px(172))
         self.status.grid(row=5,column=0,sticky="w",padx=21,pady=(0,16))
-
-    def setup_lms(self):
-        from organizer.browser.browser_bridge import register
-        try:
-            path=register()
-        except OSError as error:
-            messagebox.showerror("브라우저 출처 연결",str(error),parent=self.w)
-            return
-        self.w.clipboard_clear()
-        self.w.clipboard_append(str(path))
-        messagebox.showinfo("브라우저 출처 연결",
-            "확장 폴더 경로를 복사했습니다.\n\n"
-            "1. Edge에서 edge://extensions 를 엽니다. Chrome은 chrome://extensions 입니다.\n"
-            "2. 개발자 모드를 켜고 ‘압축 풀린 파일 로드’를 선택합니다.\n"
-            "3. 복사한 폴더 경로를 붙여넣고 선택합니다.\n"
-            "4. 출처를 기록할 HTTPS 웹페이지에서 확장 아이콘 → ‘이 사이트 연결’을 누른 뒤 새로고침하세요. 조선대 e-Class는 기본 연결됩니다.\n\n"
-            "다운로드 후 ‘다시 분석 → 파일 정보 보기’에서 페이지 제목, 출처 주소와 확인 가능한 강좌명을 볼 수 있습니다.",
-            parent=self.w)
 
     def setup_header(self, parent):
         head=tk.Frame(parent,bg=BG)

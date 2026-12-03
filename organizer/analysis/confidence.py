@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from organizer.analysis.candidates import cohesion
+from organizer.analysis.profiles import profile_for
 from organizer.models import Group
 from organizer.analysis.scan_progress import tracked
 
@@ -12,15 +13,16 @@ class Ranking:
     cohesion:float=0
     confidence:float=0
     def qualifies(self,minimum):
+        p=profile_for(minimum)
         runner=self.affinity-self.margin
-        required_gap=.18 if runner>=.60 else .08
-        return (self.group is not None and self.affinity>=affinity_floor(minimum)
-                and self.margin>=required_gap and self.confidence>=minimum)
+        required_gap=p.competitive_gap if runner>=.60 else p.gap
+        return (self.group is not None and self.affinity>=p.affinity_floor
+                and self.margin>=required_gap and self.confidence>=p.effective_min_conf)
     def describe(self):
         return f"가장 가까운 묶음 {self.affinity:.2f} · 차점과 차이 {self.margin:.2f} · 가까운 이웃 {self.neighbor:.2f} · 묶음 내부 {self.cohesion:.2f}"
 
 def affinity_floor(minimum):
-    return .45 + .10 * min(1,minimum/.7)
+    return profile_for(minimum).affinity_floor
 
 def rank(study,f,groups,rules):
     candidates=[]
@@ -59,7 +61,7 @@ def detect(study,groups,rules,progress=None):
             f.group=r.group;f.first_band="높음";f.state="1차 추천";f.note="이름과 이웃 파일의 관계가 같은 묶음을 지지합니다."
             if any(m is not f and study.source_pages[f.index] and study.source_pages[f.index]==study.source_pages[m.index] for m in f.group.members):
                 f.note="같은 출처 페이지에서 받은 파일들과 관련성이 높습니다."
-        elif groups and (r.affinity>=.23 or (not study.vectors[f.index].literal and f.ext in SUPPORTED and
+        elif groups and ((r.neighbor>=.45 if study.vectors[f.index].literal else r.affinity>=.23) or (not study.vectors[f.index].literal and f.ext in SUPPORTED and
                 any(m is not f and rules.allowed(f.index,m.index) and
                     ((f.path.parent==m.path.parent and f.modified and m.modified and abs(f.modified-m.modified)<=172800) or
                      (f.download.directory and f.host==m.host and f.download.directory==m.download.directory))

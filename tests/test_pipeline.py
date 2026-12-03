@@ -316,11 +316,10 @@ class CampusTests(unittest.TestCase):
         s,f=self.run_app(True)
         self.assertEqual({frozenset(x.name for x in g.members) for g in s.groups},{frozenset(names[:3]),frozenset(names[3:])})
 
-    def test_browser_download_record_joins_real_file_metadata(self):
+    def test_download_record_migration_joins_real_file_metadata(self):
         from contextlib import closing
-        from datetime import datetime, timezone
         import sqlite3
-        from organizer.browser import capture_host
+        from organizer.models import DownloadContext
         self.root=storage.HOME/"download";self.root.mkdir()
         names=("week01_고지도.pdf","week02_지명.pptx","week03_지도.pdf")
         for name in names:(self.root/name).write_bytes(name.encode())
@@ -329,17 +328,12 @@ class CampusTests(unittest.TestCase):
         db_path=storage.HOME/"feedback.sqlite3"
         with closing(sqlite3.connect(db_path)) as db:
             db.execute("ALTER TABLE downloads DROP COLUMN course_name")
-        msg=dict(type="download",pageOrigin=capture_host.ORIGIN,path=str(a.path),
-                 endTime=datetime.now(timezone.utc).isoformat(),size=a.size,pageTitle="1주차 자료 | 포털",courseName="")
-        with patch.object(storage,"downloads_folder",return_value=self.root):
-            self.assertTrue(capture_host.capture(msg)["ok"])
-            self.assertTrue(capture_host.capture(msg)["ok"])
-            self.assertTrue(capture_host.capture(dict(msg,path=str(storage.HOME/"other.txt")))["skip"])
-            self.assertTrue(capture_host.capture(dict(msg,size=a.size+1))["skip"])
-            self.assertTrue(capture_host.capture(dict(msg,pageOrigin="https://other.invalid"))["skip"])
+        feedback.record_download(a.uid,DownloadContext(
+            url="https://docs.example.org/files/1",domain="docs.example.org",
+            page_title="1주차 자료",source_page="https://docs.example.org/workspace/maps"))
         s,files=self.run_app()
         a=files[names[0]]
-        self.assertEqual((a.download.page_title,a.host),("1주차 자료 | 포털","clc.chosun.ac.kr"))
+        self.assertEqual((a.download.page_title,a.host),("1주차 자료","docs.example.org"))
 
     def test_projects_without_school_or_extension(self):
         self.root=storage.HOME/"받은 파일";self.root.mkdir()
@@ -354,22 +348,16 @@ class CampusTests(unittest.TestCase):
         self.assertEqual({row.target.parent.name for row in storage.plan_group_folders(study)},{"별빛전시","제주여행"})
 
     def test_generic_source_pages_group_nameless_attachments_by_origin(self):
-        from datetime import datetime,timezone
-        from organizer.browser.capture_host import capture
+        from organizer.models import DownloadContext
         self.root=storage.HOME/"외부 출처";self.root.mkdir()
         names=("01.pdf","02.txt","03.pptx","04.pdf","05.txt","06.pptx")
         for name in names:(self.root/name).write_bytes(name.encode())
+        s,files=self.run_app()
         origin="https://workspace.example.org"
-        now=datetime.now(timezone.utc).isoformat()
-        with patch.object(storage,"downloads_folder",return_value=self.root):
-            for i,name in enumerate(names):
-                page=f"{origin}/boards/a" if i<3 else f"{origin}/boards/b"
-                msg=dict(type="download",path=str(self.root/name),size=(self.root/name).stat().st_size,endTime=now,
-                         pageOrigin=origin,pageTitle="자료실",pageUrl=page,courseName="",courseId="")
-                if i==0:
-                    self.assertTrue(capture(msg)["skip"])
-                    self.assertTrue(capture(dict(type="enable-site",pageOrigin=origin))["ok"])
-                self.assertTrue(capture(msg)["ok"])
+        for i,name in enumerate(names):
+            page=f"{origin}/boards/a" if i<3 else f"{origin}/boards/b"
+            feedback.record_download(files[name].uid,DownloadContext(
+                url=f"{page}/{name}",domain="workspace.example.org",source_page=page))
         study,_=self.run_app(True)
         self.assertEqual({frozenset(f.name for f in g.members) for g in study.groups},
                          {frozenset(names[:3]),frozenset(names[3:])})

@@ -322,8 +322,6 @@ class Desktop:
     @overload
     def run(self,action:Literal["edit"],args) -> bool|dict: ...
     @overload
-    def run(self,action:Literal["bridge"],args) -> str: ...
-    @overload
     def run(self,action:Literal["detail","matrix","pair","cover"],args): ...
     def run(self,action,args):
         if action=="beginRename":return self.begin_name_edit(args)
@@ -352,9 +350,6 @@ class Desktop:
         if action=="openDownloads":
             os.startfile(storage.downloads_folder())
             return True
-        if action=="bridge":
-            from organizer.browser.browser_bridge import register
-            return str(register())
         if self._study is None or args.get("generation")!=self.generation:raise ValueError("목록을 다시 분석하세요.")
         if self.study.group_by=="extension" and (action in {"related","matrix","pair","cover"} or
                 (action=="edit" and args.get("kind")!="folderTitle")):

@@ -101,8 +101,61 @@ def task_prefixes(files):
     return [p if p and len(tails[p])>=2 else "" for p in prefixes]
 
 
-def numbered_series(files, source_pages=None):
+def _split_time_sessions(items, gap):
+    """Split (file, payload) entries into contiguous time sessions with max step `gap` seconds."""
+    dated = []
+    undated = []
+    for f, payload in items:
+        ts = f.modified or f.created
+        if ts:
+            dated.append((ts, f, payload))
+        else:
+            undated.append((f, payload))
+    sessions = []
+    if dated:
+        dated.sort(key=lambda row: (row[0], row[1].index))
+        cur = [(dated[0][1], dated[0][2])]
+        prev_ts = dated[0][0]
+        for ts, f, payload in dated[1:]:
+            if ts - prev_ts > gap:
+                sessions.append(cur)
+                cur = [(f, payload)]
+            else:
+                cur.append((f, payload))
+            prev_ts = ts
+        sessions.append(cur)
+    if undated:
+        sessions.append(undated)
+    return sessions
+
+
+def _mark_explicit_slots(slots, named, has_origin, result):
+    if any(len({title for title, _ in rows}) != 1 for rows in slots.values()):
+        return False
+    supported = sorted(n for n, rows in slots.items() if named or has_origin or len({f.ext for _, f in rows}) >= 2)
+    found = False
+    for _, run in groupby(enumerate(supported), key=lambda pair: pair[1] - pair[0]):
+        numbers = [number for _, number in run]
+        if len(numbers) < 3:
+            continue
+        formats = [{f.ext for _, f in slots[n]} for n in numbers]
+        if not named and not has_origin and len(set.intersection(*formats)) < 2:
+            continue
+        if len({slots[n][0][0] for n in numbers}) < 3:
+            continue
+        members = [f for n in numbers for _, f in slots[n]]
+        series_id = min(f.index for f in members)
+        for f in members:
+            if result[f.index] is None:
+                result[f.index] = series_id
+        found = True
+    return found
+
+
+def numbered_series(files, source_pages=None, series_gap=14400, bulk_noise=None, folder_spans=None):
     """Find runs with an unambiguous episode title — both explicit markers and bare 1, 2, 3..n prefixes."""
+    bulk_noise = bulk_noise or set()
+    folder_spans = folder_spans or {}
     buckets = defaultdict(lambda: defaultdict(list))
     for f in files:
         if f.hold_reason or not f.ext or f.number is None:
@@ -123,28 +176,22 @@ def numbered_series(files, source_pages=None):
 
     result = [None] * len(files)
     for (_, prefix, _, origin), slots in buckets.items():
-        # A repeated slot with different titles can signal interleaved series.
-        if any(len({title for title, _ in rows}) != 1 for rows in slots.values()):
-            continue
         named = bool(set(tokenize(prefix)) - TASK_GENERIC)
-        # A lone file at the edge of an unnamed series should not veto the run.
-        supported = sorted(n for n, rows in slots.items() if named or bool(origin) or len({f.ext for _, f in rows}) >= 2)
-        for _, run in groupby(enumerate(supported), key=lambda pair: pair[1] - pair[0]):
-            numbers = [number for _, number in run]
-            if len(numbers) < 3:
-                continue
-            formats = [{f.ext for _, f in slots[n]} for n in numbers]
-            if not named and not origin and len(set.intersection(*formats)) < 2:
-                continue
-            if len({slots[n][0][0] for n in numbers}) < 3:
-                continue
-            members = [f for n in numbers for _, f in slots[n]]
-            series_id = min(f.index for f in members)
-            for f in members:
-                result[f.index] = series_id
+        if not _mark_explicit_slots(slots, named, bool(origin), result):
+            # If slot collisions came from different dates, split by time session and retry each session.
+            if not named and any(len({title for title, _ in rows}) != 1 for rows in slots.values()):
+                flat = [(f, (num, title)) for num, rows in slots.items() for title, f in rows]
+                for session in _split_time_sessions(flat, series_gap):
+                    if len(session) < 3:
+                        continue
+                    sub_slots = defaultdict(list)
+                    for f, (num, title) in session:
+                        sub_slots[num].append((title, f))
+                    _mark_explicit_slots(sub_slots, False, bool(origin), result)
 
     # Bare leading-number series (e.g., "01_...", "1. ...", "1 ... n")
-    bare_buckets = defaultdict(lambda: defaultdict(list))
+    # Partition by time session FIRST so older files with the same number (e.g. 03_old.pdf) never collide.
+    bare_raw = defaultdict(list)
     for f in files:
         if f.hold_reason or not f.ext or result[f.index] is not None:
             continue
@@ -159,45 +206,58 @@ def numbered_series(files, source_pages=None):
             continue
         delim = "_" if "_" in sep else "." if "." in sep else "-" if "-" in sep else " "
         padded = len(raw_num) >= 2 and raw_num.startswith("0")
-        sp = source_pages[f.index] if source_pages else None
-        origin = ("page", sp, f.ext) if sp else ("ext", f.ext)
-        bare_buckets[(f.path.parent, delim, padded, origin)][num].append((title, f))
+        bare_raw[(f.path.parent, delim, padded, f.ext)].append((f, (num, title)))
 
-    for (_, _, _, origin), slots in bare_buckets.items():
-        if len(slots) < 3:
+    for (parent, _, _, _), entries in bare_raw.items():
+        if len(entries) < 3:
             continue
-        # Only keep unambiguous slots (1 distinct title per number).
-        clean_slots = {n: rows for n, rows in slots.items() if len({t for t, _ in rows}) == 1}
-        if len(clean_slots) < 3:
-            continue
-        ordered = sorted(clean_slots)
-        # Split into runs allowing gaps up to 2 (e.g. 0,1,2,4,5)
-        runs = []
-        cur = [ordered[0]]
-        for n in ordered[1:]:
-            if n - cur[-1] <= 2:
-                cur.append(n)
-            else:
-                runs.append(cur)
-                cur = [n]
-        runs.append(cur)
-        for numbers in runs:
-            if len(numbers) < 3:
+        p_key = os.path.normcase(os.path.abspath(parent))
+        span = folder_spans.get(p_key, 0.0)
+        for session in _split_time_sessions(entries, series_gap):
+            if len(session) < 3:
                 continue
-            members = [f for n in numbers for _, f in clean_slots[n]]
-            if len({clean_slots[n][0][0] for n in numbers}) < 3:
+            slots = defaultdict(list)
+            for f, (num, title) in session:
+                slots[num].append((title, f))
+            clean_slots = {n: rows for n, rows in slots.items() if len({t for t, _ in rows}) == 1}
+            if len(clean_slots) < 3:
                 continue
-            # Without a verified source_page, require tight 10-minute creation burst or a shared non-generic topic token.
-            if origin[0] != "page":
-                stamps = [f.created for f in members if f.created]
-                close_time = len(stamps) == len(members) and (max(stamps) - min(stamps) <= 600)
-                common_tokens = set.intersection(*(set(f.tokens) - TASK_GENERIC for f in members))
-                if not (close_time or common_tokens):
+            ordered = sorted(clean_slots)
+            runs = []
+            cur = [ordered[0]]
+            for n in ordered[1:]:
+                if n - cur[-1] <= 2:
+                    cur.append(n)
+                else:
+                    runs.append(cur)
+                    cur = [n]
+            runs.append(cur)
+            for numbers in runs:
+                if len(numbers) < 3:
                     continue
-            series_id = min(f.index for f in members)
-            for f in members:
-                if result[f.index] is None:
-                    result[f.index] = series_id
+                members = [f for n in numbers for _, f in clean_slots[n]]
+                if len({clean_slots[n][0][0] for n in numbers}) < 3:
+                    continue
+                # Reject mixed different hosts inside a bare numbered series.
+                hosts = {f.host for f in members if f.host}
+                if len(hosts) > 1:
+                    continue
+                sps = {source_pages[f.index] for f in members if source_pages and source_pages[f.index]}
+                has_same_page = len(sps) == 1 and all(source_pages and source_pages[f.index] for f in members)
+                stamps = [f.modified or f.created for f in members if (f.modified or f.created)]
+                not_bulk = not all(f.index in bulk_noise for f in members)
+                tight_session = (
+                    len(stamps) == len(members)
+                    and not_bulk
+                    and ((max(stamps) - min(stamps) <= 600) or (span >= 3600 and max(stamps) - min(stamps) <= max(series_gap * 2, 14400)))
+                )
+                common_tokens = set.intersection(*(set(f.tokens) - TASK_GENERIC for f in members))
+                if not (has_same_page or tight_session or common_tokens):
+                    continue
+                series_id = min(f.index for f in members)
+                for f in members:
+                    if result[f.index] is None:
+                        result[f.index] = series_id
     return result
 
 def zone_transfer(path):

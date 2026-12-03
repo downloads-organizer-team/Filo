@@ -115,10 +115,14 @@ def dedupe_options():
     return True, "trash"
 
 
+SETTINGS_VERSION = 2
+
 def universal_option():
     try:
         value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
         if isinstance(value, dict):
+            if value.get("settingsVersion", 1) < SETTINGS_VERSION:
+                return False
             return value.get("universal") is True
     except (OSError,ValueError,AttributeError):
         pass
@@ -132,7 +136,8 @@ def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,m
     old_universal=universal_option()
     try:
         HOME.mkdir(parents=True,exist_ok=True)
-        save(HOME/"download-settings.json",dict(recursive=recursive,deep=deep,course_covers=course_covers,
+        save(HOME/"download-settings.json",dict(settingsVersion=SETTINGS_VERSION,
+                                               recursive=recursive,deep=deep,course_covers=course_covers,
                                                roots=source_roots() if roots is None else list(map(str,roots)),
                                                minConfidence=old_min if minimum is None else minimum,
                                                folderMode=old_mode if mode is None else mode,

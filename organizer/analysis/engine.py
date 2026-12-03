@@ -11,7 +11,7 @@ from organizer.analysis.matrix import build
 from organizer.analysis.clustering import agglomerate
 from organizer.analysis.candidates import make,assign_title
 from organizer.analysis.confidence import detect
-from organizer.analysis.refinement import refine,summarize
+from organizer.analysis.refinement import refine, absorb_companions, summarize
 from organizer.analysis.constraints import Constraints
 from organizer.analysis.eligibility import identify_files, eligible_groups
 from organizer.analysis.existing_folders import recommend
@@ -36,7 +36,7 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
     provisional=make(s,agglomerate(s,rules,stop,status,progress),rules)
     status("후보 묶음 비교 중")
     s.groups=detect(s,provisional,rules,progress)
-    refine(s,rules,stop,status,progress);summarize(s)
+    refine(s,rules,stop,status,progress);absorb_companions(s,rules);summarize(s)
     status("그룹 이름 정하는 중")
     for group in tracked(s.groups,progress):
         stop()
