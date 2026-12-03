@@ -24,6 +24,11 @@ jobs:
       - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
           python-version: '3.13'
+      - name: Use canonical Windows paths for temporary test folders
+        shell: pwsh
+        run: |
+          $testTemp = python -c "import tempfile; from pathlib import Path; print(Path(tempfile.gettempdir()).resolve())"
+          "TMPDIR=$testTemp", "TEMP=$testTemp", "TMP=$testTemp" | Add-Content -LiteralPath $env:GITHUB_ENV
       - name: Filo unit and Windows integration tests
         run: python -B -X utf8 -m unittest discover
       - name: Maintenance workflow tests
