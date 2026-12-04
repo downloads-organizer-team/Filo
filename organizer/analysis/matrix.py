@@ -8,11 +8,16 @@ def build(study,stop,status,progress=None):
     pairs=n*(n-1)//2
     if progress:
         progress(0,pairs)
+    files=study.files
     rows=[bytearray(n) for _ in range(n)]
     for i in range(n):
         stop()
         rows[i][i]=100
-        for j in range(i):rows[i][j]=rows[j][i]=compare(study,i,j)
+        if not files[i].hold_reason:
+            row_i=rows[i]
+            for j in range(i):
+                if not files[j].hold_reason:
+                    row_i[j]=rows[j][i]=compare(study,i,j)
         if progress:
             progress(i*(i+1)//2,pairs)
     study.primary=rows

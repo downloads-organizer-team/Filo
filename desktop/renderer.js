@@ -5,9 +5,9 @@ const icon=name=>'<i aria-hidden="true" class="ph ph-'+name+'"></i>';
 const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?" primary":"")+'" data-action="'+action+'">'+(glyph?icon(glyph):"")+esc(label)+'</button>';
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
-let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="";
-let selected=new Set(),busy=false,scanBusy=false,renderId=0,toastTimer,dialogAction=null;
-let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:true,roots:[],folderMode:"reuse",minConfidence:0.7};
+let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
+let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
+let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -24,8 +24,32 @@ function fileBadge(ext){
 }
 
 function toast(text){clearTimeout(toastTimer);$("#toast").textContent=text;$("#toast").hidden=false;toastTimer=setTimeout(()=>$("#toast").hidden=true,3200);}
+function formatRemaining(seconds){
+  const s=Math.max(1,Math.round(seconds));
+  const m=Math.floor(s/60),rem=s%60;
+  return "예상 약 "+(m?m+"분 ":"")+rem+"초 남음";
+}
+function renderTaskTime(){
+  if(!activeTask)return;
+  const el=$("#scan-elapsed");
+  if(activeTask.mode==="scan"){
+    const seconds=Math.floor((performance.now()-activeTask.started)/1000);
+    const minutes=Math.floor(seconds/60);
+    el.textContent=(minutes?minutes+"분 ":"")+(seconds%60)+"초 경과";
+    return;
+  }
+  if(activeTask.percent>=100||activeTask.etaSeconds===0){
+    el.textContent="마무리 중…";
+  }else if(Number.isFinite(activeTask.etaSeconds)){
+    const elapsed=(performance.now()-activeTask.etaUpdatedAt)/1000;
+    const live=Math.max(1,Math.round(activeTask.etaSeconds-elapsed));
+    el.textContent=formatRemaining(live);
+  }else{
+    el.textContent="남은 시간 계산 중…";
+  }
+}
 function status(message, scanning=false){
-  const label=typeof message==="string"?message:message.label;
+  const label=typeof message==="string"?message:(message?.label||"");
   $("#status").hidden=!label;
   if($("#status-label").textContent!==label)$("#status-label").textContent=label;
   $(".scan-meter").hidden=!scanning;
@@ -33,13 +57,93 @@ function status(message, scanning=false){
   $('#status [data-action="cancel"]').hidden=!scanning;
   if(!scanning)return;
   const bar=$("#scan-progress"),value=$("#scan-value");
-  if(Number.isInteger(message.percent)){
+  if(Number.isInteger(message?.percent)){
     bar.value=message.percent;
     value.textContent=message.percent+"%";
   }else{
     bar.removeAttribute("value");
-    value.textContent=Number.isInteger(message.files)?message.files.toLocaleString("ko-KR")+"개":"";
+    value.textContent=Number.isInteger(message?.files)?message.files.toLocaleString("ko-KR")+"개":"";
   }
+}
+function beginTask(mode, initialLabel, phase=mode==="scan"?"scan":"check"){
+  clearInterval(taskTimer);
+  const taskId="t"+(++taskSeq)+"-"+Date.now().toString(36);
+  activeTask={taskId,mode,phase,cancelable:true,cancelling:false,started:performance.now(),etaSeconds:null,etaUpdatedAt:performance.now(),percent:null};
+  $("#status").classList.remove("status-rollback");
+  status(initialLabel,true);
+  const cancelBtn=$('#status [data-action="cancel"]');
+  cancelBtn.disabled=false;
+  cancelBtn.textContent=mode==="scan"?"분석 취소":"작업 취소하기";
+  renderTaskTime();
+  taskTimer=setInterval(renderTaskTime,1000);
+  return activeTask;
+}
+function updateTaskProgress(event){
+  if(!activeTask||!event)return;
+  const prevPhase=activeTask.phase;
+  if(event.phase)activeTask.phase=event.phase;
+  if(typeof event.cancelable==="boolean")activeTask.cancelable=event.cancelable;
+  const isRollback=activeTask.phase==="rollback";
+  $("#status").classList.toggle("status-rollback",isRollback);
+  if(!activeTask.cancelling||isRollback){
+    let text=event.label||"";
+    if(Number.isInteger(event.filesTotal)&&event.filesTotal>0&&Number.isInteger(event.filesDone)){
+      text+=" ("+event.filesDone.toLocaleString("ko-KR")+" / "+event.filesTotal.toLocaleString("ko-KR")+")";
+    }
+    if(text&&$("#status-label").textContent!==text)$("#status-label").textContent=text;
+  }
+  const bar=$("#scan-progress"),value=$("#scan-value");
+  if(Number.isInteger(event.percent)){
+    activeTask.percent=event.percent;
+    bar.value=event.percent;
+    value.textContent=event.percent+"%";
+  }else{
+    activeTask.percent=null;
+    bar.removeAttribute("value");
+    value.textContent=Number.isInteger(event.files)?event.files.toLocaleString("ko-KR")+"개":"";
+  }
+  const cancelBtn=$('#status [data-action="cancel"]');
+  if(isRollback){
+    cancelBtn.disabled=true;
+    cancelBtn.textContent="원위치 복구 중";
+  }else if(activeTask.cancelling){
+    cancelBtn.disabled=true;
+    cancelBtn.textContent="취소 중…";
+  }else{
+    cancelBtn.disabled=!activeTask.cancelable;
+    cancelBtn.textContent=activeTask.mode==="scan"?"분석 취소":"작업 취소하기";
+  }
+  if(activeTask.mode!=="scan"){
+    if(event.phase&&event.phase!==prevPhase&&!Number.isFinite(event.etaSeconds)){
+      activeTask.etaSeconds=null;
+    }
+    if(Number.isFinite(event.etaSeconds)){
+      activeTask.etaSeconds=event.etaSeconds;
+      activeTask.etaUpdatedAt=performance.now();
+    }
+    renderTaskTime();
+  }
+}
+function requestCancel(){
+  if(activeTask&&activeTask.mode!=="scan"&&activeTask.cancelable&&!activeTask.cancelling){
+    activeTask.cancelling=true;
+    const cancelBtn=$('#status [data-action="cancel"]');
+    cancelBtn.disabled=true;
+    cancelBtn.textContent="취소 중…";
+    $("#status-label").textContent=activeTask.phase==="check"
+      ?"작업 취소 중…"
+      :(activeTask.mode==="undo"?"되돌리기 취소 요청됨 · 확인 중…":"작업 취소 요청됨 · 원위치 복구 준비 중…");
+  }
+  window.desktop.cancel(activeTask?.taskId||"");
+}
+function endTask(message=""){
+  clearInterval(taskTimer);
+  taskTimer=null;
+  activeTask=null;
+  $("#status").classList.remove("status-rollback");
+  const cancelBtn=$('#status [data-action="cancel"]');
+  if(cancelBtn){cancelBtn.disabled=false;cancelBtn.textContent="분석 취소";}
+  status(message,false);
 }
 function setBusy(value){
   busy=value;document.querySelector('[data-action="scan"]').disabled=value;updateReviewBar();
@@ -70,15 +174,8 @@ function visibleFiles(){
 }
 async function scan(newOptions=options,openReview=true){
   if(busy)return;
-  scanBusy=true;setBusy(true);status("선택한 폴더 분석 중",true);
-  const started=performance.now();
-  function showElapsed(){
-    const seconds=Math.floor((performance.now()-started)/1000);
-    const minutes=Math.floor(seconds/60);
-    $("#scan-elapsed").textContent=(minutes?minutes+"분 ":"")+seconds%60+"초 경과";
-  }
-  showElapsed();
-  const elapsedTimer=setInterval(showElapsed,1000);
+  setBusy(true);beginTask("scan","선택한 폴더 분석 중");
+  let errorMessage="";
   try {
     data=await call("scan",{...options,...newOptions});options={...options,...data.options,roots:data.roots||data.options?.roots||options.roots};
     groups=new Map(data.groups.map(g=>[g.id,g]));files=new Map(data.files.map(f=>[f.id,f]));
@@ -88,11 +185,21 @@ async function scan(newOptions=options,openReview=true){
     folderBranches=new Map();
     const destinations=new Map();
     for(const row of data.layout){
-      const gid=files.get(row.id).group,path=parentPath(row.target).toLowerCase();
+      const gid=files.get(row.id).group;
+      if(row.mode==="trash"||row.mode==="delete"){
+        folderBranches.set(gid,gid);
+        continue;
+      }
+      const path=parentPath(row.target).toLowerCase();
       if(!destinations.has(path))destinations.set(path,gid);
       folderBranches.set(gid,destinations.get(path));
     }
     selected=new Set(data.layout.filter(row=>!row.skip).map(row=>row.id));
+    layout=new Map(originalLayout);
+    layoutReady=true;
+    const initIds=data.files.filter(f=>f.group&&selected.has(f.id)).map(f=>f.id);
+    layoutKey=data.generation+"/"+initIds.join(",");
+    tierFilter="all";
     reviewIcons={};
     const scanned=data;
     call("reviewIcons").then(icons=>{
@@ -102,10 +209,10 @@ async function scan(newOptions=options,openReview=true){
         if(icons[slot.dataset.reviewExt])slot.outerHTML=reviewIcon(slot.dataset.reviewExt);
       }
     }).catch(()=>{});
-    layoutKey="";expanded.clear();scope=null;
-    activeId=null;detailInfo=null;detailVersion++;detailOpen=false;pair=null;mxRow=0;mxCol=0;status("");render();
-  } catch(e){status(e.message);if(!data)$("#content").innerHTML='<div class="panel empty">분석 폴더를 확인하거나 다른 폴더를 추가한 뒤 다시 분석하세요.</div>'; }
-  finally{clearInterval(elapsedTimer);scanBusy=false;setBusy(false);renderSources();}
+    expanded.clear();scope=null;
+    activeId=null;detailInfo=null;detailVersion++;detailOpen=false;pair=null;mxRow=0;mxCol=0;render();
+  } catch(e){errorMessage=e.message;if(!data)$("#content").innerHTML='<div class="panel empty">분석 폴더를 확인하거나 다른 폴더를 추가한 뒤 다시 분석하세요.</div>'; }
+  finally{endTask(errorMessage);setBusy(false);renderSources();}
 }
 const confidencePresets=[
   ["0.9","엄격하게","shield-check","소속이 뚜렷한 파일을 추천합니다."],
@@ -140,31 +247,49 @@ function renderSources(){
 async function sourcesDialog(){
   const saved=await call("options");
   sourceDraft={...saved,roots:[...saved.roots]};
-  const deepOptions=[["deep","애매한 파일의 본문 일부 확인"],["covers","대표 문서 표지에서 묶음 이름 찾기"]];
-  showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 검토합니다.",
+  const dedupeCurrent=sourceDraft.dedupe===false?"off":(sourceDraft.dedupeMethod==="delete"?"delete":"trash");
+  const isExt=sourceDraft.groupBy==="extension";
+  showDialog("파일 정리하기","선택한 폴더 바로 아래의 파일을 관련 작업별로 정리합니다.",
     '<div class="setup-section"><h3>정리할 위치</h3><div id="source-roots"></div>'+btn("addSource","폴더 추가","folder-simple-plus")+'<p class="muted source-note" id="new-folder-parent"></p></div>'+
-    segments("group-by","묶는 기준",[["related","관련 작업별","stack"],["extension","확장자별","file-text"]],sourceDraft.groupBy||"related")+
-    '<p class="muted choice-note" id="group-help"></p>'+
-    segments("folder-mode","정리할 폴더",[["reuse","기존 폴더 활용","folder-open"],["new","새 폴더로만 정리","folder-simple-plus"]],sourceDraft.folderMode)+
-    '<p class="muted choice-note" id="folder-help"></p>'+
     segments("min-confidence","추천 범위",confidencePresets,nearestPreset(sourceDraft.minConfidence)[0])+
     '<p class="muted choice-note" id="min-description"></p>'+
-    '<details class="setup-section"><summary>추가 분석 옵션</summary>'+deepOptions.map(([k,t])=>'<label class="setting">'+t+'<input type="checkbox" id="opt-'+k+'" '+(sourceDraft[k]?"checked":"")+'></label>').join("")+btn("bridge","브라우저 출처 연결","plugs-connected")+'</details>',
+    segments("folder-mode","정리할 폴더",[["reuse","기존 폴더 활용","folder-open"],["new","새 폴더로만 정리","folder-simple-plus"]],sourceDraft.folderMode)+
+    '<p class="muted choice-note" id="folder-help"></p>'+
+    segments("dedupe-mode","중복 파일 정리",[["off","안 함","minus-circle"],["trash","휴지통 이동","trash"],["delete","영구 삭제","warning"]],dedupeCurrent)+
+    '<p class="muted choice-note" id="dedupe-help"></p>'+
+    '<details class="setup-section" id="extra-options"'+(isExt?" open":"")+'><summary>추가 옵션</summary>'+
+      '<div class="extra-card" id="extra-card">'+
+        '<label class="setting"><span><strong>확장자별로만 정리</strong><small id="extension-help"></small></span><input type="checkbox" class="toggle" id="opt-extension" '+(isExt?"checked":"")+'></label>'+
+        '<label class="setting" id="wrap-universal"><span><strong>남은 파일을 종류별로 정리</strong><small>작업 묶음에 들어가지 않은 파일을 문서·이미지·압축 등으로 분류합니다.</small></span><input type="checkbox" class="toggle" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
+        '<label class="setting" id="wrap-deep"><span><strong>애매한 파일의 본문 일부 확인</strong><small>파일명만으로 애매한 문서의 첫 페이지와 제목 일부를 참고합니다.</small></span><input type="checkbox" class="toggle" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
+      '</div>'+
+    '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
-      const draft={...sourceDraft,groupBy:$('[name="group-by"]:checked').value,folderMode:$('[name="folder-mode"]:checked').value,
-        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:$("#opt-deep").checked,covers:$("#opt-covers").checked};
+      const dedupeChoice=$('[name="dedupe-mode"]:checked').value;
+      const byExtension=$("#opt-extension").checked;
+      const draft={...sourceDraft,groupBy:byExtension?"extension":"related",folderMode:$('[name="folder-mode"]:checked').value,
+        minConfidence:Number($('[name="min-confidence"]:checked').value),deep:byExtension?false:$("#opt-deep").checked,covers:false,
+        universal:byExtension?false:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
       close();return scan(draft);
     });
   function describe(){
-    const byExtension=$('[name="group-by"]:checked').value==="extension";
-    $("#min-confidence").hidden=byExtension;$("#min-description").hidden=byExtension;
-    $("#opt-deep").closest("details").hidden=byExtension;
+    const byExtension=$("#opt-extension").checked;
+    $("#min-confidence").hidden=byExtension;
+    $("#min-description").hidden=byExtension;
+    $("#wrap-universal").hidden=byExtension;
+    $("#wrap-deep").hidden=byExtension;
+    $("#extra-card").classList.toggle("ext-only",byExtension);
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
-    $("#group-help").textContent=byExtension?"PDF, EXE처럼 같은 확장자의 파일을 한 폴더에 모읍니다.":"파일명과 다운로드 단서로 같은 작업에 쓰인 파일을 찾습니다.";
+    $("#extension-help").textContent=byExtension
+      ?"다른 분석 없이 PDF, HWP, ZIP처럼 같은 확장자의 파일만 한 폴더에 모읍니다."
+      :"켜면 작업별 분석을 끄고 확장자별로만 분류합니다.";
     $("#folder-help").textContent=$('[name="folder-mode"]:checked').value==="reuse"
       ?"이름이나 안에 있는 파일이 잘 맞으면 기존 폴더에 추가합니다.":"선택한 파일끼리 새 폴더를 만듭니다.";
+    const dm=$('[name="dedupe-mode"]:checked').value;
+    $("#dedupe-help").textContent=dm==="off"?"내용이 같은 사본을 원래 위치에 그대로 둡니다.":dm==="delete"
+      ?"SHA-256이 같은 사본을 대표 1개만 남기고 영구 삭제합니다. 되돌릴 수 없습니다.":"SHA-256이 같은 사본을 대표 1개만 남기고 Windows 휴지통으로 보냅니다.";
   }
-  for(const id of ["#group-by","#min-confidence","#folder-mode"])$(id).onchange=describe;
+  for(const id of ["#opt-extension","#min-confidence","#folder-mode","#dedupe-mode"])$(id).onchange=describe;
   describe();renderSources();
 }
 async function addSource(){
@@ -301,16 +426,31 @@ function updateReviewBar(){
   const ready=layoutReady;
   const current=layout;
   const eligible=candidates.filter(f=>current.has(f.id)&&!current.get(f.id).skip);
+  const trashCount=eligible.filter(f=>current.get(f.id).mode==="trash").length;
+  const deleteCount=eligible.filter(f=>current.get(f.id).mode==="delete").length;
+  const moveCount=eligible.length-trashCount-deleteCount;
   $("#organize").disabled=busy||!ready||!candidates.length;
   $("#move-selected").disabled=busy||!ready||!eligible.length;
   const folders=new Set(candidates.map(f=>folderBranches.get(f.group)));
   $("#review-count").textContent="폴더 "+folders.size+"개 · 파일 "+candidates.length+"개 선택";
   const blocked=candidates.length-eligible.length;
-  $("#review-hint").textContent=!ready?"이동 경로 확인 중…":blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":
-    eligible.length?"선택한 파일을 이동할 수 있습니다.":"이동할 폴더나 파일을 선택하세요.";
+  if(!ready){
+    $("#review-hint").textContent="이동 경로 확인 중…";
+  }else if(!eligible.length){
+    $("#review-hint").textContent=blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":"이동할 폴더나 파일을 선택하세요.";
+  }else{
+    const parts=[];
+    if(moveCount)parts.push("이동 "+moveCount+"개");
+    if(trashCount)parts.push("휴지통 이동 "+trashCount+"개");
+    if(deleteCount)parts.push("영구 삭제 "+deleteCount+"개");
+    if(blocked)parts.push(blocked+"개 보류");
+    $("#review-hint").textContent=(trashCount||deleteCount)?parts.join(" · "):blocked?eligible.length+"개 이동 가능 · "+blocked+"개 보류":"선택한 파일을 이동할 수 있습니다.";
+  }
 }
 function review(){
+  const tierButtons=[["all","전체"],["duplicate","중복"],["reuse","기존 폴더"],["task","작업"],["category","종류"],["hold","미분류"]];
   $("#content").innerHTML='<div class="review-workspace"><section class="file-pane" aria-label="정리 트리"><div class="file-pane-head"><label class="search">'+icon("magnifying-glass")+'<input id="search" type="search" placeholder="파일명 필터" aria-label="현재 목록에서 파일명 필터"><kbd>Ctrl K</kbd></label></div>'+
+    '<div class="tier-filters" role="group" aria-label="정리 계층 필터">'+tierButtons.map(([k,l])=>'<button class="tier-chip'+(tierFilter===k?" active":"")+'" data-tier-filter="'+k+'" aria-pressed="'+(tierFilter===k)+'">'+l+'</button>').join("")+'</div>'+
     '<div class="selection-bar"><label><input id="all-check" type="checkbox"> 표시 파일 전체 선택</label><div class="selection-actions"><button class="btn" data-file-edit="assign">다른 묶음</button><button class="btn" data-file-edit="unclassify">미분류로</button><button class="btn" data-file-edit="create">새 묶음</button>'+ib("groupMenu","dots-three","선택 파일 추가 편집")+'</div></div>'+
     '<div class="folder-tree" id="folder-tree"></div></section><button id="detail-scrim" data-action="closeDetail" aria-label="파일 목록으로 돌아가기" hidden></button><aside id="file-inspector" class="file-inspector" aria-label="파일 근거" tabindex="-1"><div class="inspector-heading"><h2>파일 근거</h2>'+btn("closeDetail","닫기","x")+'</div><div id="inspector-body" class="inspector-body"></div></aside></div>';
   $("#search").value=query;
@@ -325,13 +465,16 @@ function reviewIcon(ext){
 }
 function fileBranch(f){
   const move=layout.get(f.id)||originalLayout.get(f.id);
+  const isDup=move&&(move.mode==="trash"||move.mode==="delete");
   const reason=!move?f.note:!selected.has(f.id)?"선택 제외":move.skip;
   const destination=move?move.target:"원래 위치 유지";
+  const repName=destination.split(/[\\/]/).pop()||destination;
+  const targetText=reason||(isDup?"대표: "+repName:parentPath(destination));
   return '<div class="branch-file"><input type="checkbox" data-check="'+f.id+'" aria-label="'+esc(f.name)+' 선택" '+(selected.has(f.id)?"checked":"")+'>'+
     '<button class="search-name" data-entry="file" data-id="'+f.id+'" aria-label="'+esc(f.name)+' 파일 열기">'+reviewIcon(f.ext)+'<span class="entry-text" title="'+esc(f.name)+'">'+esc(f.name)+'</span></button>'+
     '<span class="review-path" title="'+esc(f.path)+'">'+esc(parentPath(f.path))+'</span>'+
-    '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([destination,reason].filter(Boolean).join("\n"))+'">'+
-    esc(reason||parentPath(destination))+'</span><button class="entry-info" data-file="'+f.id+'" title="경로와 추천 근거" aria-label="'+esc(f.name)+' 정보">'+icon("info")+'</button></div>';
+    '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([isDup?"대표 파일: "+destination:destination,reason].filter(Boolean).join("\n"))+'">'+
+    esc(targetText)+'</span><button class="entry-info" data-file="'+f.id+'" title="경로와 추천 근거" aria-label="'+esc(f.name)+' 정보">'+icon("info")+'</button></div>';
 }
 function branchReason(contributing){
   const clues=[
@@ -366,21 +509,29 @@ function paintTree(){
     const members=branches.get(id);
     if(!members)continue;
     const g=groups.get(id), node=document.createElement("details");
-    node.dataset.tree=id;node.open=expanded.has(id);
+    const isDup=g?.kind==="duplicate";
+    const isCat=g?.kind==="category";
     const plannedMember=members.find(f=>layout.has(f.id));
     const destination=plannedMember?layout.get(plannedMember.id):originalLayout.get(members[0].id);
-    const folderPath=destination?parentPath(destination.target):"";
+    const branchTier=!g?"hold":isDup?"duplicate":isCat?"category":destination?.mode==="existing"?"reuse":"task";
+    if(tierFilter!=="all"&&branchTier!==tierFilter)continue;
+    node.dataset.tree=id;node.open=expanded.has(id);
+    const folderPath=isDup?"":destination?parentPath(destination.target):"";
     const count=members.filter(f=>layout.has(f.id)&&selected.has(f.id)&&!layout.get(f.id).skip).length;
-    const folderTitle=destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
-    const kind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
+    const folderTitle=isDup?g.title:destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
+    const baseKind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
+    const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':isCat?'<span class="tier-badge tier-category">종류</span> '+baseKind:baseKind;
     const kindOfEntry=destination?.mode==="existing"?"folder":"proposal";
-    const nameControl=g?'<button class="entry-title" data-entry="'+kindOfEntry+'" data-id="'+esc(id)+'"><strong class="entry-text">'+esc(folderTitle)+'</strong></button>':'<strong>미분류</strong>';
+    const nameControl=isDup?'<strong>'+esc(folderTitle)+'</strong>':g?'<button class="entry-title" data-entry="'+kindOfEntry+'" data-id="'+esc(id)+'"><strong class="entry-text">'+esc(folderTitle)+'</strong></button>':'<strong>미분류</strong>';
     const checkbox=g?'<input type="checkbox" data-folder-check="'+esc(id)+'" aria-label="'+esc(folderTitle)+' 폴더 선택">':"";
-    const location=g?'<span class="folder-location">'+esc(folderPath)+'</span>':"";
-    node.innerHTML='<summary><span class="disclosure-hit" aria-hidden="true"></span>'+checkbox+(g?'<i class="result-folder" aria-hidden="true"></i>':icon("tray"))+
-      nameControl+'<small>'+kind+'</small>'+location+'<b>'+(g?(layoutReady?"이동 "+count+" / "+members.length:"확인 중"):members.length+"개")+'</b></summary><div class="tree-children"></div>';
+    const dupAction=destination?.mode==="delete"?"영구 삭제":"휴지통으로 이동";
+    const location=isDup?'<span class="folder-location">'+esc(dupAction)+'</span>':g?'<span class="folder-location">'+esc(folderPath)+'</span>':"";
+    const leadIcon=isDup?icon("copy"):g?'<i class="result-folder" aria-hidden="true"></i>':icon("tray");
+    const countLabel=isDup?(layoutReady?"정리 "+count+" / "+members.length:"확인 중"):(g?(layoutReady?"이동 "+count+" / "+members.length:"확인 중"):members.length+"개");
+    node.innerHTML='<summary><span class="disclosure-hit" aria-hidden="true"></span>'+checkbox+leadIcon+
+      nameControl+'<small>'+kind+'</small>'+location+'<b>'+countLabel+'</b></summary><div class="tree-children"></div>';
     if(g){
-      node.querySelector("summary").title=folderPath;
+      node.querySelector("summary").title=isDup?dupAction:folderPath;
       const box=node.querySelector("[data-folder-check]");
       const selectedCount=members.filter(f=>selected.has(f.id)).length;
       box.checked=selectedCount===members.length;
@@ -569,8 +720,9 @@ async function detail(id,open=true){
 }
 function renderInspector(){
   const f=files.get(activeId),info=detailInfo;if(!f||!info||!$("#inspector-body"))return;
-  $("#inspector-body").innerHTML='<div class="inspector-file">'+fileBadge(f.ext)+'<div><h3>'+esc(f.name)+'</h3><p>'+esc((f.ext||"파일").toUpperCase())+' · '+bytes(f.size)+'</p></div></div><div class="detail-tabs" role="group" aria-label="파일 근거 보기 방식"><button data-detail-tab="evidence" aria-pressed="'+(detailTab==="evidence")+'">파일 근거</button><button data-detail-tab="related" aria-pressed="'+(detailTab==="related")+'">'+icon("git-branch")+'관계 보기</button></div>'+
-    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],["예상 경로",originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["강좌명",info.course],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
+  const targetLabel=f.state==="중복 사본"?"보존할 대표 파일":"예상 경로";
+  $("#inspector-body").innerHTML='<div class="inspector-file">'+reviewIcon(f.ext)+'<div><h3>'+esc(f.name)+'</h3><p>'+esc((f.ext||"파일").toUpperCase())+' · '+bytes(f.size)+'</p></div></div><div class="detail-tabs" role="group" aria-label="파일 근거 보기 방식"><button data-detail-tab="evidence" aria-pressed="'+(detailTab==="evidence")+'">파일 근거</button><button data-detail-tab="related" aria-pressed="'+(detailTab==="related")+'">'+icon("git-branch")+'관계 보기</button></div>'+
+    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],[targetLabel,originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
 }
 function relatedContent(f){
   const center='<div class="relation-center">'+icon("file-text")+'<div><small>선택한 파일</small><strong>'+esc(f.name)+'</strong></div></div>';
@@ -600,7 +752,10 @@ async function historyDialog(){
   if(version!==searchVersion||!$("#history-list"))return;
   $("#history-list").innerHTML=batches.map(batch=>{
     const operation=batch.operation==="rename"?"이름 변경":"이동";
-    const summary=batch.readable?operation+" "+batch.moved+"개 · 복원 "+batch.undone+"개 · 복원 대기 "+batch.pending+"개":"이력 파일을 읽을 수 없습니다.";
+    const parts=[operation+" "+batch.moved+"개","복원 "+batch.undone+"개","복원 대기 "+batch.pending+"개"];
+    if(batch.trashed)parts.push("휴지통 이동 "+batch.trashed+"개");
+    if(batch.deleted)parts.push("영구 삭제 "+batch.deleted+"개");
+    const summary=batch.readable?parts.join(" · "):"이력 파일을 읽을 수 없습니다.";
     return '<article class="history-batch"><div class="history-head"><strong>'+esc(batch.time)+'</strong>'+
       '<button class="btn" data-history="'+esc(batch.id)+'" '+(batch.readable?"":"disabled")+'>파일과 경로 보기</button></div><p>'+summary+'</p></article>';
   }).join("")||"정리 기록이 없습니다.";
@@ -608,7 +763,7 @@ async function historyDialog(){
 async function historyDetail(batch){
   const version=++searchVersion, records=await call("historyDetail",{batch});
   if(version!==searchVersion)return;
-  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인"};
+  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인",trashed:"휴지통으로 이동됨",deleted:"영구 삭제됨",undo_reverting:"되돌리기 취소 복구 중"};
   const body=records.map(r=>'<div class="move-row"><b>'+esc(r.operation==="rename"&&r.status==="moved"?"이름 변경됨":states[r.status]||r.status)+'</b>'+
     infoRows([["원래 경로",r.source],["대상 경로",r.target],["기록 당시 원본",r.recordedSource],["기록 당시 목적지",r.recordedTarget],["사유",r.reason]])+'</div>').join("");
   showDialog("정리 기록 상세","",body,btn("history","이력 목록")+
@@ -619,14 +774,12 @@ function groupMenu(){
   const g=groups.get(files.get(ids[0])?.group)||groups.get(scope);
   const add=(type,label,glyph)=>items.push('<button class="menu-btn" data-edit="'+type+'" data-group="'+esc(g?.id||"")+'">'+icon(glyph)+esc(label)+'</button>');
   if(ids.length){add("assign","다른 그룹으로 이동","folder-notch-open");add("create","새 그룹 만들기","folder-simple-plus");add("manual","체크한 파일을 폴더로 이동","arrow-square-out");}
-  if(g){add("rename","그룹 이름 변경","pencil-simple");add("course","그룹 이름 확인","bookmark-simple");add("merge","두 그룹 병합","intersect");if(ids.length&&ids.length<g.count&&ids.every(id=>files.get(id).group===g.id))add("split","선택 파일로 그룹 분리","git-fork");}
+  if(g){add("rename","그룹 이름 변경","pencil-simple");add("merge","두 그룹 병합","intersect");if(ids.length&&ids.length<g.count&&ids.every(id=>files.get(id).group===g.id))add("split","선택 파일로 그룹 분리","git-fork");}
   if(ids.length===2){add("must","두 파일을 같은 그룹으로 지정","link");add("cannot","두 파일을 다른 그룹으로 지정","link-break");add("clear","두 파일의 관계 해제","eraser");}
   showDialog("그룹 편집",ids.length?ids.length+"개 파일 선택":g?.title||"",items.join(""));
 }
 async function applyEdit(args){
-  try {await call("edit",args);}
-  catch(e){if(e.code!=="courseConflict")throw e;
-    showDialog("강좌 출처 확인","",'<p class="result-lines">'+esc(e.message)+'</p>',btn("close","취소")+btn("submitDialog","같은 그룹으로 지정","check",true),()=>applyEdit({...args,confirm:true}));return;}
+  await call("edit",args);
   close();await scan();toast("그룹 편집을 저장했어요.");
 }
 async function editForm(kind,gid){
@@ -654,32 +807,196 @@ async function editForm(kind,gid){
     btn("close","취소")+btn("submitDialog","저장","check",true),()=>{const val=$("#value").value.trim();if(!val){$("#value").focus();return;}return applyEdit({...args,title:val});});
   $("#value").focus();$("#value").select();
 }
-async function executePlan(token){
-  close();setBusy(true);status("파일 처리 중");
+function showExecutionResultDialog(report){
+  if(!report||Array.isArray(report)){
+    const lines=Array.isArray(report)?report:[];
+    showDialog("파일 처리 결과","",'<div class="result-lines">'+esc(lines.join("\n"))+'</div>',btn("close","닫기","check",true),null,true);
+    return;
+  }
+  const s=report.summary||{};
+  const isUndo=report.kind==="undo";
+  const cancelled=Boolean(report.cancelled);
+  const issues=report.issues||[];
+  const groupsList=report.groups||[];
+  const trashed=report.trashedFiles||[];
+  const deleted=report.deletedFiles||[];
+  const rolledBack=report.rolledBackFiles||[];
+  const fmt=n=>Number(n||0).toLocaleString("ko-KR");
+
+  let bannerKind="success",bannerIcon="check-circle",bannerTitle="",bannerSub="";
+  if(cancelled){
+    if(s.rollbackFailed>0){
+      bannerKind="danger";bannerIcon="warning";
+      bannerTitle=(isUndo?"되돌리기 취소됨":"작업 취소됨")+" · 일부 파일 복구 확인 필요";
+      bannerSub=fmt(s.rolledBack)+"개 복구 완료 · "+fmt(s.rollbackFailed)+"개 복구 실패";
+    }else if(isUndo){
+      bannerKind="cancelled";bannerIcon="arrow-counter-clockwise";
+      bannerTitle="되돌리기 취소됨 · 이전 상태 유지";
+      bannerSub=s.rolledBack>0
+        ?"복원 중이던 "+fmt(s.rolledBack)+"개 파일을 다시 정리 폴더로 되돌렸습니다."+(s.notAttempted>0?" 나머지 "+fmt(s.notAttempted)+"개는 그대로 두었습니다.":"")
+        :"변경된 파일 없이 되돌리기를 취소했습니다.";
+    }else{
+      const hasIrreversible=(s.trashed||0)>0||(s.deleted||0)>0;
+      bannerKind=(!s.rolledBack&&hasIrreversible)?"warning":"cancelled";
+      bannerIcon=(!s.rolledBack&&hasIrreversible)?"warning-circle":"arrow-counter-clockwise";
+      if(s.rolledBack>0&&hasIrreversible)bannerTitle="작업 취소됨 · 이동 파일 복구 완료";
+      else if(s.rolledBack>0)bannerTitle="작업 취소됨 · 원위치 복구 완료";
+      else if(hasIrreversible)bannerTitle="작업 취소됨 · 일부 사본 정리됨";
+      else bannerTitle="작업 취소됨";
+      const subParts=[];
+      if(s.rolledBack>0)subParts.push("이미 이동한 "+fmt(s.rolledBack)+"개 파일을 원래 위치로 되돌렸습니다.");
+      else if(!hasIrreversible)subParts.push("변경된 파일 없이 작업을 취소했습니다.");
+      if(s.trashed>0)subParts.push("이미 휴지통으로 이동한 "+fmt(s.trashed)+"개는 Windows 휴지통에서 복원할 수 있습니다.");
+      if(s.deleted>0)subParts.push("이미 영구 삭제된 "+fmt(s.deleted)+"개는 복원할 수 없습니다.");
+      if(s.notAttempted>0)subParts.push("나머지 "+fmt(s.notAttempted)+"개는 처리하지 않았습니다.");
+      bannerSub=subParts.join(" ");
+    }
+  }else if(issues.length>0){
+    bannerKind="warning";bannerIcon="warning-circle";
+    bannerTitle=(isUndo?"파일 복원 완료":"파일 이동 완료")+" · "+fmt(issues.length)+"건 확인 필요";
+    if(isUndo){
+      bannerSub=fmt(s.moved)+"개 파일을 원래 위치로 복원했습니다.";
+    }else{
+      const doneParts=[];
+      if(s.moved>0)doneParts.push(fmt(s.moved)+"개 파일을 "+fmt(s.folders)+"개 폴더로 이동");
+      if(s.trashed>0)doneParts.push("중복 "+fmt(s.trashed)+"개 휴지통 이동");
+      if(s.deleted>0)doneParts.push("중복 "+fmt(s.deleted)+"개 영구 삭제");
+      bannerSub=doneParts.length?doneParts.join(" · ")+"했습니다.":"아래 확인 필요한 항목을 확인하세요.";
+    }
+  }else{
+    bannerTitle=isUndo?"파일 복원 완료":"파일 이동 완료";
+    if(isUndo){
+      bannerSub=fmt(s.moved)+"개 파일을 "+fmt(s.folders)+"개 위치로 되돌렸습니다.";
+    }else{
+      const doneParts=[];
+      if(s.moved>0)doneParts.push(fmt(s.moved)+"개 파일을 "+fmt(s.folders)+"개 폴더로 정리");
+      if(s.trashed>0)doneParts.push("중복 사본 "+fmt(s.trashed)+"개 휴지통 이동");
+      if(s.deleted>0)doneParts.push("중복 사본 "+fmt(s.deleted)+"개 영구 삭제");
+      bannerSub=doneParts.length?doneParts.join(" · ")+"했습니다.":"처리할 파일이 없었습니다.";
+    }
+  }
+
+  const statCards=[];
+  const addStat=(label,value,tone="")=>statCards.push('<div class="result-stat'+(tone?" "+tone:"")+'"><small>'+esc(label)+'</small><strong>'+fmt(value)+'<span>개</span></strong></div>');
+  if(isUndo){
+    if(!cancelled||s.moved>0)addStat("복원 완료",s.moved,"success");
+    if(s.folders>0)addStat("복원 위치",s.folders);
+    if(s.rolledBack>0)addStat("원래 폴더 복구",s.rolledBack,"accent");
+    if(s.notAttempted>0)addStat("미처리(취소)",s.notAttempted);
+    if(s.skipped>0)addStat("보류 · 불가",s.skipped,s.rollbackFailed>0?"danger":"warning");
+  }else{
+    if(!cancelled||s.moved>0)addStat("이동 완료",s.moved,"success");
+    if(s.folders>0)addStat("정리 폴더",s.folders);
+    if(s.trashed>0)addStat("휴지통 이동",s.trashed,"warning");
+    if(s.deleted>0)addStat("영구 삭제",s.deleted,"danger");
+    if(s.rolledBack>0)addStat("원위치 복구",s.rolledBack,"accent");
+    if(s.notAttempted>0)addStat("미처리(취소)",s.notAttempted);
+    if(s.skipped>0)addStat("건너뜀 · 오류",s.skipped,s.rollbackFailed>0?"danger":"warning");
+  }
+
+  const issueHtml=issues.length?'<section class="result-section result-issues"><div class="result-section-head"><h3>'+icon("warning-circle")+'확인 필요한 항목</h3><span class="result-count warning">'+fmt(issues.length)+'건</span></div><ul class="result-issue-list">'+
+    issues.map(item=>'<li class="result-issue-row"><span class="result-pill '+(item.label==="복구 실패"?"danger":"warning")+'">'+esc(item.label)+'</span><div class="result-issue-body"><strong title="'+esc(item.source||item.target||item.name)+'">'+esc(item.name)+'</strong>'+(item.reason?'<small>'+esc(item.reason)+'</small>':"")+'</div></li>').join("")+
+    '</ul></section>':"";
+
+  const detailPanels=[];
+  for(const g of groupsList){
+    detailPanels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span><i class="result-folder" aria-hidden="true"></i><strong title="'+esc(g.folder)+'">'+esc(g.name)+'</strong><span class="result-group-path" title="'+esc(g.folder)+'">'+esc(g.parent||g.folder)+'</span><b>'+fmt(g.files.length)+'개</b></summary><ul class="result-file-list">'+
+      g.files.map((name,i)=>'<li title="'+esc(g.paths?.[i]||name)+'">'+esc(name)+'</li>').join("")+'</ul></details>');
+  }
+  if(trashed.length){
+    detailPanels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon("trash")+'<strong>휴지통으로 이동한 중복 사본</strong><span class="result-group-path">Windows 휴지통</span><b>'+fmt(trashed.length)+'개</b></summary><ul class="result-file-list">'+
+      trashed.map(f=>'<li title="'+esc(f.source)+'">'+esc(f.name)+'<span class="result-file-meta"> · 대표: '+esc(f.representative)+'</span></li>').join("")+'</ul></details>');
+  }
+  if(deleted.length){
+    detailPanels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon("warning")+'<strong>영구 삭제한 중복 사본</strong><span class="result-group-path">복원 불가</span><b>'+fmt(deleted.length)+'개</b></summary><ul class="result-file-list">'+
+      deleted.map(f=>'<li title="'+esc(f.source)+'">'+esc(f.name)+'<span class="result-file-meta"> · 대표: '+esc(f.representative)+'</span></li>').join("")+'</ul></details>');
+  }
+  if(rolledBack.length){
+    detailPanels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon("arrow-counter-clockwise")+'<strong>'+(isUndo?"원래 폴더로 되돌린 파일":"원위치 복구된 파일")+'</strong><span class="result-group-path">자동 복구 완료</span><b>'+fmt(rolledBack.length)+'개</b></summary><ul class="result-file-list">'+
+      rolledBack.map(f=>'<li title="'+esc(f.source)+'">'+esc(f.name)+'</li>').join("")+'</ul></details>');
+  }
+
+  const groupsHeading=isUndo?"복원 위치별 내역":(cancelled?"처리 및 복구 내역":"폴더별 처리 내역");
+  const groupsHtml=detailPanels.length?'<section class="result-section result-groups"><div class="result-section-head"><h3>'+esc(groupsHeading)+'</h3>'+
+    (detailPanels.length>=2?'<button type="button" class="result-toggle-all" id="result-toggle-all">모두 펼치기</button>':"")+
+    '</div><div class="result-group-list">'+detailPanels.join("")+'</div></section>':"";
+
+  const body='<div class="result-banner '+bannerKind+'">'+icon(bannerIcon)+'<div><strong>'+esc(bannerTitle)+'</strong><p>'+esc(bannerSub)+'</p></div></div>'+
+    (statCards.length?'<div class="result-stats">'+statCards.join("")+'</div>':"")+
+    issueHtml+groupsHtml;
+  showDialog("파일 처리 결과","",body,btn("close","닫기","check",true),null,true);
+  const toggleAll=$("#result-toggle-all");
+  if(toggleAll){
+    toggleAll.onclick=()=>{
+      const panels=[...document.querySelectorAll("#dialog .result-group")];
+      const shouldOpen=panels.some(p=>!p.open);
+      panels.forEach(p=>{p.open=shouldOpen;});
+      toggleAll.textContent=shouldOpen?"모두 접기":"모두 펼치기";
+    };
+  }
+}
+async function executePlan(token, mode="move", existingTask=null){
+  close();setBusy(true);
+  let task=existingTask;
+  if(task?.cancelling){
+    endTask();setBusy(false);
+    toast(mode==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다.");
+    return;
+  }
+  if(task){
+    task.phase="execute";
+    task.percent=null;
+    task.etaSeconds=null;
+    task.etaUpdatedAt=performance.now();
+    $("#status-label").textContent=mode==="undo"?"파일 원위치 복원 중":"파일 이동 중";
+    renderTaskTime();
+  }else{
+    task=beginTask(mode,mode==="undo"?"파일 원위치 복원 중":"파일 이동 중","execute");
+  }
   let report;
-  try{report=await call("execute",{token});}finally{setBusy(false);status("");}
-  if(data)await scan(options,false);
+  try{report=await call("execute",{token,detailed:true,taskId:task.taskId});}
+  catch(e){
+    if(e.code==="cancelled"){toast(e.message||(mode==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다."));return;}
+    throw e;
+  }
+  finally{endTask();setBusy(false);}
+  const diskChanged=!report||Array.isArray(report)||!report.cancelled||((report.summary?.moved||0)+(report.summary?.trashed||0)+(report.summary?.deleted||0)+(report.summary?.rollbackFailed||0))>0;
+  if(data&&diskChanged)await scan(options,false);
   if($("#external-query").value.trim()){
     if(view==="search")liveSearch();else retryOnReturn=true;
   }
-  showDialog("파일 처리 결과","",'<div class="result-lines">'+esc(report.join("\n"))+'</div>',btn("close","닫기","check",true),null,true);
+  showExecutionResultDialog(report);
 }
-async function preview(kind,args={}){
-  if(busy)return;
-  const targetFiles=kind==="organize"?moveCandidates().map(f=>f.id):kind==="manual"?editableIds():[];
-  let result;
-  setBusy(true);status("파일과 경로 확인 중");
-  try{result=await call("preview",{kind,files:targetFiles,...args});}
-  finally{setBusy(false);status("");}
-  if(!result)return;
-  const rows=result.rows,move=rows.filter(r=>!r.skip),byFolder=new Map();
-  rows.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
+function showPreviewDialog(kind, result, args={}){
+  const mode=kind==="undo"?"undo":"move";
+  const rows=result.rows,active=rows.filter(r=>!r.skip);
+  const moveRows=rows.filter(r=>(r.action||"move")==="move");
+  const trashRows=rows.filter(r=>r.action==="trash");
+  const deleteRows=rows.filter(r=>r.action==="delete");
+  const moveActive=moveRows.filter(r=>!r.skip).length;
+  const trashActive=trashRows.filter(r=>!r.skip).length;
+  const deleteActive=deleteRows.filter(r=>!r.skip).length;
+  const skipped=rows.length-active.length;
+  const byFolder=new Map();
+  moveRows.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
   const title=kind==="undo"?"복원 경로 미리보기":"폴더 정리 미리보기";
-  const body=[...byFolder].map(([p,fs])=>'<section class="move-group"><strong>'+icon("folder-notch")+esc(p)+'</strong>'+fs.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["이동할 경로",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>').join("");
-  showDialog(title,move.length+"개 파일 "+(kind==="undo"?"복원 예정":"이동 예정")+(rows.length>move.length?"   ·   "+(rows.length-move.length)+"개 건너뜀":""),
+  const parts=[];
+  if(moveActive)parts.push(moveActive+"개 파일 "+(kind==="undo"?"복원 예정":"이동 예정"));
+  if(trashActive)parts.push("휴지통 이동 "+trashActive+"개");
+  if(deleteActive)parts.push("영구 삭제 "+deleteActive+"개");
+  if(!parts.length)parts.push("0개 파일 "+(kind==="undo"?"복원 예정":"처리 예정"));
+  if(skipped)parts.push(skipped+"개 건너뜀");
+  const warning=deleteActive?'<p class="delete-warning" role="alert">'+icon("warning")+"영구 삭제 "+deleteActive+"개는 되돌릴 수 없습니다.</p>":"";
+  const dupSection=(label,glyph,list)=>list.length?'<section class="move-group"><strong>'+icon(glyph)+esc(label)+'</strong>'+list.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["보존할 대표 파일",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>':"";
+  const body=warning+
+    dupSection("중복 사본 · 휴지통으로 이동","trash",trashRows)+
+    dupSection("중복 사본 · 영구 삭제","warning",deleteRows)+
+    [...byFolder].map(([p,fs])=>'<section class="move-group"><strong>'+icon("folder-notch")+esc(p)+'</strong>'+fs.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["이동할 경로",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>').join("");
+  const submitLabel=kind==="undo"?active.length+"개 파일 복원":(trashActive||deleteActive)?active.length+"개 파일 정리":active.length+"개 파일 이동";
+  showDialog(title,parts.join("   ·   "),
     body||'<p class="empty">처리할 파일이 없습니다.</p>',btn("close","취소")+
-    (kind==="organize"&&move.length?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(move.length?btn("submitDialog",move.length+"개 파일 "+(kind==="undo"?"복원":"이동"),kind==="undo"?"arrow-counter-clockwise":"folder-simple-plus",true):""),
-    ()=>executePlan(result.token),true);
+    (kind==="organize"&&moveActive?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(active.length?btn("submitDialog",submitLabel,kind==="undo"?"arrow-counter-clockwise":"folder-simple-plus",true):""),
+    ()=>executePlan(result.token,mode),true);
   const change=$('[data-action="changeMoveParent"]');
   if(change)change.onclick=async()=>{
     try{
@@ -687,6 +1004,22 @@ async function preview(kind,args={}){
       if(destination)await preview(kind,{...args,destination});
     }catch(e){errorDialog(e);}
   };
+}
+async function preview(kind,args={}){
+  if(busy)return;
+  const targetFiles=kind==="organize"?moveCandidates().map(f=>f.id):kind==="manual"?editableIds():[];
+  const mode=kind==="undo"?"undo":"move";
+  let result;
+  setBusy(true);const task=beginTask(mode,kind==="undo"?"되돌릴 파일과 경로 확인 중":"파일과 경로 확인 중","check");
+  try{result=await call("preview",{kind,files:targetFiles,taskId:task.taskId,...args});}
+  catch(e){
+    if(e.code==="cancelled"){toast(e.message||(kind==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다."));return;}
+    throw e;
+  }
+  finally{endTask();setBusy(false);}
+  if(task.cancelling){toast(kind==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다.");return;}
+  if(!result)return;
+  showPreviewDialog(kind,result,args);
 }
 async function matrix(version){
   const n=data.files.length;mxRow=Math.min(mxRow,Math.max(0,Math.ceil(n/10)-1));mxCol=Math.min(mxCol,Math.max(0,Math.ceil(n/10)-1));
@@ -705,22 +1038,22 @@ async function pairDetail(version){
   const ft=r.features;
   const relation=({must:"같은 그룹",cannot:"다른 그룹"})[r.rule]||"미지정";
   $("#pair-detail").innerHTML='<p class="pair-line">'+esc(files.get(a).name)+" ↔ "+esc(files.get(b).name)+'</p>'+
-    '<p class="muted">1차 '+(r.primary/100).toFixed(2)+' → 최종 '+(r.score/100).toFixed(2)+'   ·   파일명 단어 '+ft.literal.toFixed(2)+'   ·   의미 '+ft.semantic.toFixed(2)+'   ·   강좌 출처 '+({"-1":"서로 다름","0":"단서 없음","1":"일치"})[ft.course]+(ft.source_page?"   ·   같은 출처 페이지":"")+(ft.task?"   ·   반복 작업명 일치":"")+'   ·   사용자 관계 '+relation+'</p>';
+    '<p class="muted">1차 '+(r.primary/100).toFixed(2)+' → 최종 '+(r.score/100).toFixed(2)+'   ·   파일명 단어 '+ft.literal.toFixed(2)+'   ·   의미 '+ft.semantic.toFixed(2)+(ft.source_page?"   ·   같은 출처 페이지":"")+(ft.task?"   ·   반복 작업명 일치":"")+'   ·   사용자 관계 '+relation+'</p>';
   if(a!==b)$("#pair-detail").insertAdjacentHTML("beforeend",'<div class="tools" style="margin-top:12px">'+[["must","같은 그룹"],["cannot","다른 그룹"],["clear","관계 해제"]].map(([k,l])=>'<button class="btn" data-relation="'+k+'">'+l+'</button>').join("")+'</div>');
 }
 function flow(){
   const cards=[
     ["folder-open","파일 스캔",data.files.length+"개 파일의 이름·크기·위치·시각과 남아 있는 출처 정보를 읽었어요."],
-    ["grid-nine","유사도 계산",(data.files.length*(data.files.length-1)/2).toLocaleString()+"쌍의 파일명, 반복 작업명, 용어 관계와 강좌 문맥을 비교했어요."],
-    ["intersect","그룹 생성","완전 연결 계층 클러스터링으로 추천 그룹 "+data.groups.length+"개를 만들었어요. 추천 범위는 ‘"+nearestPreset(data.options.minConfidence)[1]+"’입니다."],
+    ["grid-nine","유사도 계산",(data.files.length*(data.files.length-1)/2).toLocaleString()+"쌍의 파일명, 반복 작업명, 연번 시리즈와 출처 페이지 단서를 비교했어요."],
+    ["intersect","그룹 생성","계층 클러스터링으로 추천 그룹 "+data.groups.length+"개를 만들었어요. 추천 범위는 ‘"+nearestPreset(data.options.minConfidence)[1]+"’입니다."],
     ["file-text","선택적 추가 분석","중간 신뢰도 "+data.medium+"개 중 "+data.attempted+"개에 본문 발췌를 시도했고 "+data.rescued+"개를 추가 추천했어요."],
-    ["bookmark-simple","그룹 이름 확인","저장된 이름과 확인된 강좌명을 확인하고, 과목명 확인용 표지 "+data.covers+"개를 살펴봤어요."]];
+    ["bookmark-simple","그룹 이름 확인","저장된 이름과 파일명·시리즈·출처 단서로 묶음 이름을 정했어요."]];
   $("#content").innerHTML='<div class="panel"><div class="section-head"><h2>이번 분석 결과</h2><span class="muted">'+data.time+'   ·   '+(data.elapsed/1000).toFixed(2)+'초</span></div>'+cards.map(([i,t,s])=>'<div class="flow-row">'+icon(i)+'<div><h3>'+t+'</h3><p class="muted">'+s+'</p></div></div>').join("")+'</div>';
 }
 async function action(key){
   if(key==="close"){close();return;}
   if(key==="closeDetail"){closeDetail();return;}
-  if(key==="cancel"){window.desktop.cancel();return;}
+  if(key==="cancel"){requestCancel();return;}
   if(key==="openDownloads"){await call("openDownloads");return;}
   if(busy)return;
   switch(key){
@@ -729,14 +1062,29 @@ async function action(key){
     case "all":return setScope("all");
     case "moveSelected":{
       if(busy||$("#move-selected").disabled)return;
-      setBusy(true);status("선택한 파일과 이동 경로 확인 중");
+      setBusy(true);const task=beginTask("move","선택한 파일과 이동 경로 확인 중","check");
+      let result;
       try{
-        const result=await call("preview",{kind:"organize",files:moveCandidates().map(f=>f.id),destinationMode:options.folderMode});
-        if(!result?.rows.some(row=>!row.skip)){
-          toast("이동할 파일이 없습니다. 미리보기에서 경로를 확인하세요.");return;
-        }
-        await executePlan(result.token);
-      }finally{setBusy(false);status("");}
+        result=await call("preview",{kind:"organize",files:moveCandidates().map(f=>f.id),destinationMode:options.folderMode,taskId:task.taskId});
+      }catch(e){
+        endTask();setBusy(false);
+        if(e.code==="cancelled"){toast(e.message||"작업을 취소했습니다.");return;}
+        throw e;
+      }
+      if(task.cancelling){
+        endTask();setBusy(false);
+        toast("작업을 취소했습니다.");return;
+      }
+      const activeRows=(result?.rows||[]).filter(row=>!row.skip);
+      if(!activeRows.length){
+        endTask();setBusy(false);
+        toast("이동할 파일이 없습니다. 미리보기에서 경로를 확인하세요.");return;
+      }
+      if(activeRows.some(row=>row.action==="trash"||row.action==="delete")){
+        endTask();setBusy(false);
+        showPreviewDialog("organize",result,{destinationMode:options.folderMode});return;
+      }
+      await executePlan(result.token,"move",task);
       return;
     }
     case "organize":return preview("organize",{destinationMode:options.folderMode});
@@ -750,10 +1098,6 @@ async function action(key){
     case "retryDetail":return detail(activeId);
     case "confirmCourse":return editForm("course",scope);
     case "submitDialog":{const fn=dialogAction;if(fn){const b=$('[data-action="submitDialog"]');if(b)b.disabled=true;try{await fn();}finally{if(b?.isConnected)b.disabled=false;}}return;}
-
-
-    case "bridge":{const p=await call("bridge");showDialog("브라우저 출처 연결","확장 폴더 경로를 복사했어요.",
-      '<p class="muted">Edge 또는 Chrome의 확장 관리에서 개발자 모드를 켜고 ‘압축 풀린 파일 로드’를 선택하세요. 아래 폴더를 지정한 뒤 다운로드한 웹페이지에서 확장 아이콘을 눌러 ‘이 사이트 연결’을 선택하세요. HTTPS 사이트의 페이지 제목과 출처를 이 PC에 기록합니다.</p><p class="preview-path" style="margin-top:12px">'+esc(p)+'</p>');return;}
   }
 }
 document.addEventListener("click",async e=>{
@@ -791,6 +1135,7 @@ document.addEventListener("click",async e=>{
     if(d.removeRoot!==undefined){sourceDraft.roots.splice(Number(d.removeRoot),1);renderSources();return;}
     if(d.view){if(d.view!=="search"&&!data)return await sourcesDialog();status("");view=d.view;scope=null;detailOpen=false;detailVersion++;render();return;}
     if(d.scope){setScope(d.scope);return;}
+    if(d.tierFilter){tierFilter=d.tierFilter;document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter===tierFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});paintTree();return;}
     if(d.fileEdit){const ids=editableIds();if(!ids.length)return;if(d.fileEdit==="unclassify")return await applyEdit({kind:"assign",files:ids,target:""});return await editForm(d.fileEdit,scope);}
     if(d.detailTab){detailTab=d.detailTab;renderInspector();if(detailTab==="related"&&relatedRows===null)return await loadRelated();return;}
     if(d.relatedFile!==undefined){
@@ -844,7 +1189,17 @@ document.addEventListener("keydown",e=>{
 $("#group-search").oninput=e=>{groupQuery=e.target.value;nav();};
 compactDetails.addEventListener("change",syncInspector);
 window.desktop.status(message=>{
-  if(scanBusy||busy&&typeof message==="string")status(message,scanBusy);
+  if(message&&typeof message==="object"&&message.toast){toast(message.toast);return;}
+  if(activeTask){
+    if(typeof message==="string"){
+      if(activeTask.mode==="scan")status(message,true);
+      else toast(message);
+    }else{
+      updateTaskProgress(message);
+    }
+    return;
+  }
+  if(busy&&typeof message==="string")status(message,false);
 });
 $("#dialog").addEventListener("cancel",()=>{searchVersion++;dialogAction=null;});
 $("#external-query").oninput=liveSearch;

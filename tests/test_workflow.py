@@ -26,7 +26,7 @@ class WorkflowTests(unittest.TestCase):
             path.write_text(name,encoding="utf-8")
 
     def scan(self,mode="new",minimum=.7):
-        return self.app.scan(dict(folderMode=mode,minConfidence=minimum,deep=False,covers=False))
+        return self.app.scan(dict(folderMode=mode,minConfidence=minimum,deep=False,covers=False,dedupe=False,universal=False))
 
     def test_activity_names_and_unrelated_lecture(self):
         event=["[붙임2] (제8회) TS 보안 허점을 찾아라 (참가신청서 양식).hwp",
@@ -212,7 +212,7 @@ class WorkflowTests(unittest.TestCase):
         self.create("청솔/숲 안내.txt","청솔_무대 배치.pdf")
         (extra/"청솔").mkdir(parents=True)
         (extra/"청솔"/"청솔_음향.txt").touch()
-        result=self.app.scan(dict(roots=list(map(str,[self.root,extra])),deep=False,covers=False,folderMode="reuse"))
+        result=self.app.scan(dict(roots=list(map(str,[self.root,extra])),deep=False,covers=False,folderMode="reuse",dedupe=False,universal=False))
         row,=result["layout"]
         self.assertEqual(Path(row["target"]).parent,extra/"청솔")
         self.assertIn("폴더명 · 보관 파일명",result["groups"][0]["reason"])
@@ -235,7 +235,7 @@ class WorkflowTests(unittest.TestCase):
     def test_legacy_recursive_setting_does_not_expose_children(self):
         self.create("보관함/기존 파일.txt","신규 파일.txt")
         storage.remember_options(True,False,False,[str(self.root)])
-        result=self.app.scan(dict(recursive=True))
+        result=self.app.scan(dict(recursive=True,dedupe=False,universal=False))
         self.assertEqual([f["name"] for f in result["files"]],["신규 파일.txt"])
         self.assertFalse(result["options"]["recursive"])
 

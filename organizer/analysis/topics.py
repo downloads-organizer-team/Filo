@@ -14,7 +14,7 @@ PROJECT_PARTS = re.compile(r"[\[\](){}]|[ \t]+[-–—][ \t]+")
 TAG = re.compile(r"\[([A-Z]{2,12})\]")
 REFERENCE = re.compile(r"(?<![a-z0-9])([a-z]{2,8})-?([0-9]{3,10})(?![a-z0-9])", re.I|re.ASCII)
 WORD = re.compile(r"[^\W_]+")
-NOISE = TASK_GENERIC | {"붙임","첨부","양식","신청서","참가신청서","작성자","무제","최종본","사본","팀","팀명"}
+NOISE = TASK_GENERIC | {"붙임","첨부","양식","신청서","참가신청서","작성자","무제","최종본","사본","팀","팀명","plan","proposal","overview","spec","guide","summary","doc","docs","draft","notes"}
 NON_PROGRAM_CODES = NOISE | TERMS | {"unit","ver","version","rev","cve","iso","pdf","docx","pptx","zip","jpg","png"}
 UUID = re.compile(r"[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}", re.I)
 
@@ -84,17 +84,19 @@ def project_title(stem):
         for index, marker in enumerate(tokens):
             if marker.casefold() not in {"프로젝트","project"}:
                 continue
-            # Korean names usually precede the marker, English names follow it.
+            # Korean names usually precede the marker, English names follow it;
+            # fall back to the preceding word when the following word is a deliverable role (e.g. "AegisX_project_plan").
             before = (marker=="프로젝트" and index>0) or index==len(tokens)-1
-            adjacent = reversed(tokens[:index]) if before else tokens[index+1:]
-            name = []
-            for word in adjacent:
-                if (word.casefold() in NOISE or not re.fullmatch(r"[\w-]+",word)
-                        or re.fullmatch(r"(?:19|20)\d{2}|\d+(?:기|주차|회차)",word)):
-                    break
-                name.append(word)
-            if any(any(c.isalpha() for c in word) for word in name):
-                return " ".join([*reversed(name),marker] if before else [marker,*name])
+            for use_before in ([True] if before else ([False, True] if index > 0 else [False])):
+                adjacent = reversed(tokens[:index]) if use_before else tokens[index+1:]
+                name = []
+                for word in adjacent:
+                    if (word.casefold() in NOISE or not re.fullmatch(r"[\w-]+",word)
+                            or re.fullmatch(r"(?:19|20)\d{2}|\d+(?:기|주차|회차)",word)):
+                        break
+                    name.append(word)
+                if any(any(c.isalpha() for c in word) for word in name):
+                    return " ".join([*reversed(name),marker] if use_before else [marker,*name])
     return ""
 
 
@@ -114,6 +116,8 @@ def project_spellings(stems):
     # Pick the most frequent word order, then a spelling actually used in it.
     chosen={}
     for key,forms in variants.items():
+        if sum(forms.values()) < 3:
+            continue
         orders=Counter()
         for title,count in forms.items():
             orders[title.casefold()]+=count

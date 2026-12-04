@@ -90,7 +90,7 @@ def evaluate(labels, split=False):
             (roots[1]/"빈 스캔.png").touch()
         with patch.object(storage,"HOME",base/"State"), patch.object(storage,"downloads_folder",return_value=roots[0]):
             app=Desktop()
-            app.scan(dict(roots=list(map(str,roots)),folderMode="new",minConfidence=.7,deep=split,covers=False))
+            app.scan(dict(roots=list(map(str,roots)),folderMode="new",minConfidence=.7,deep=split,covers=False,dedupe=False,universal=False))
         actual={frozenset(f.name for f in g.members):g.title for g in app.study.groups}
     expected={frozenset(members):title for title,members in labels.items() if title is not None and len(members)>=3}
     found,wanted=pairs(actual),pairs(expected)

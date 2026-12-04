@@ -63,6 +63,7 @@ class File:
     course_cover_checked: bool = False
     digest: str = ""
     hold_reason: str = ""
+    duplicate_of: File | None = None
     @property
     def name(self): return self.path.name
     @property
@@ -80,6 +81,7 @@ class Group:
     title_kind: str = "topic"
     destination: Path | None = None
     destination_reason: str = ""
+    new_parent: Path | None = None
 
 
 @dataclass
@@ -104,6 +106,7 @@ class Study:
     roots: list[Path] = field(default_factory=list)
     rules: Constraints | None = field(default=None,repr=False)
     idf: dict[str,float] = field(default_factory=dict)
+    token_df: dict[str,int] = field(default_factory=dict)
     task_heads: list[str] = field(default_factory=list)
     parents: list[str] = field(default_factory=list)
     source_pages: list[tuple[str,str,str]|None] = field(default_factory=list)
@@ -115,6 +118,17 @@ class Study:
     min_confidence: float = 0.7
     folder_mode: str = "new"
     group_by: str = "related"
+    dedupe: bool = False
+    dedupe_method: str = "trash"
+    universal: bool = False
+    last_plan: list = field(default_factory=list, repr=False)
+    profile: object = field(default=None, repr=False)
+    url_index: object = field(default=None, repr=False)
+    session_ids: list[int | None] = field(default_factory=list, repr=False)
+    bulk_noise: set[int] = field(default_factory=set, repr=False)
+    folder_spans: dict[str, float] = field(default_factory=dict, repr=False)
+    flat_folder: list[bool] = field(default_factory=list, repr=False)
+    effective_ts: list[float] = field(default_factory=list, repr=False)
 
 
 class ScanOptions(TypedDict):
@@ -125,6 +139,9 @@ class ScanOptions(TypedDict):
     roots: list[str]
     minConfidence: float
     folderMode: str
+    dedupe: bool
+    dedupeMethod: str
+    universal: bool
 
 
 class FileRow(TypedDict):
@@ -148,6 +165,7 @@ class GroupRow(TypedDict):
     note: str
     confidence: float | None
     count: int
+    kind: str
 
 
 class ScanResult(TypedDict):
@@ -171,6 +189,7 @@ class MoveRow(TypedDict):
     source: str
     target: str
     skip: str
+    action: str
 
 
 class MovePreview(TypedDict):
@@ -194,4 +213,6 @@ class HistoryEvent(TypedDict):
     moved: int
     undone: int
     pending: int
+    trashed: int
+    deleted: int
     files: list[str]

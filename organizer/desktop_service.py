@@ -10,11 +10,10 @@ from typing import Literal, overload
 from uuid import uuid4
 
 from organizer.analysis import engine
-from organizer.analysis.scan_progress import ScanProgress
+from organizer.analysis.scan_progress import ScanProgress, TaskProgress, item_work
 from organizer.files import feedback
 from organizer.files import storage
 from organizer.files import entry_names
-from organizer.analysis.readers import course_cover
 from organizer.analysis.similarity import compare
 from organizer.models import Study, ScanOptions, ScanResult, FileRow, GroupRow, MoveRow, MovePreview, RelatedFile, HistoryEvent
 from organizer.search.file_search import SearchResult
@@ -23,14 +22,14 @@ from organizer.search import file_search
 
 def group_reason(group):
     kind=group.title_kind
+    if kind=="duplicate":return group.title_note
+    if kind=="category":return group.title_note
     if group.destination_reason and group.destination:
         return group.destination_reason+" · "+group.destination.name
     if kind=="extension":return "확장자 · "+group.members[0].ext.upper()
     if kind=="batch":return "다운로드 시각 · "+group.title
     if kind=="manual":return "직접 지정 · "+group.title
     if kind=="folder":return "기존 폴더 · "+group.title
-    if kind in {"confirmed","lms","cover"}:
-        return {"confirmed":"확인한 과목명","lms":"강좌 출처","cover":"문서 표지"}[kind]+" · "+group.title
     if kind in {"filename","activity"} or group.title_note.startswith(("모든 파일 이름","파일명에 반복된")):
         return "파일명 · "+group.title
     return group.title_note.split(" · 기존 폴더 ")[0]
@@ -45,10 +44,36 @@ class Desktop:
         self._study:Study|None=None
         self.status=status
         self.cancel=Event()
+        self._cancel_lock=Lock()
+        self._cancelled_tasks:set[str]=set()
+        self._cancelled_tokens:set[str]=set()
         self.plan=None
         self.generation=""
         self.name_edit=None
         self.folder_ids={}
+
+    def request_cancel(self,task_id:str=""):
+        with self._cancel_lock:
+            self.cancel.set()
+            if task_id:
+                if len(self._cancelled_tasks)>=64:
+                    self._cancelled_tasks.clear()
+                self._cancelled_tasks.add(task_id)
+            if self.plan is not None:
+                token=self.plan[0]
+                plan_task_id=self.plan[3] if len(self.plan)>3 else ""
+                if not task_id or task_id==plan_task_id:
+                    if len(self._cancelled_tokens)>=64:
+                        self._cancelled_tokens.clear()
+                    self._cancelled_tokens.add(token)
+
+    def is_task_cancelled(self,task_id:str="",token:str="") -> bool:
+        with self._cancel_lock:
+            if token and token in self._cancelled_tokens:
+                return True
+            if task_id and task_id in self._cancelled_tasks:
+                return True
+            return False
 
     @property
     def study(self) -> Study:
@@ -63,14 +88,21 @@ class Desktop:
         storage.recover_interrupted()
         _,deep,covers=storage.scan_options()
         minimum,mode=storage.organization_options()
+        dedupe,dedupe_method=storage.dedupe_options()
+        universal=storage.universal_option()
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
-                           minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option())
+                           minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
+                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
         settings=self.options()
-        for key in ("deep","covers"):
+        for key in ("deep","covers","universal"):
             if isinstance(args.get(key),bool):settings[key]=args[key]
+        dedupe,dedupe_method=storage.validate_dedupe(
+            args.get("dedupe",settings["dedupe"]),
+            args.get("dedupeMethod",settings["dedupeMethod"]),
+        )
         def check():
             if self.cancel.is_set():raise InterruptedError("분석을 취소했습니다.")
         self.plan=None
@@ -80,17 +112,28 @@ class Desktop:
                                                 args.get("folderMode",settings["folderMode"]))
         group_by=args.get("groupBy",settings["groupBy"])
         if group_by not in ("related","extension"):raise ValueError("묶는 기준을 확인하세요.")
-        settings.update(minConfidence=minimum,folderMode=mode,groupBy=group_by)
+        settings.update(minConfidence=minimum,folderMode=mode,groupBy=group_by,
+                        dedupe=dedupe,dedupeMethod=dedupe_method)
         reporter=ScanProgress(self.status)
         def progress(done,total):
             check()
             reporter.update(done,total)
         study=engine.analyze(settings["roots"][0],False,settings["deep"],check,reporter.stage,progress=progress,
-                             course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,folder_mode=mode,group_by=group_by)
+                             course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,
+                             folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
+                             universal=settings["universal"])
         reporter.stage("정리 목록 준비 중")
-        layout=layout_rows(storage.plan_group_folders(study,mode=mode,progress=progress))
+        if study.last_plan or not study.groups:
+            plan = study.last_plan
+            total = max(1, len(plan))
+            progress(0, total)
+            progress(total, total)
+        else:
+            plan = storage.plan_group_folders(study,mode=mode,progress=progress)
+        layout=layout_rows(plan)
         check()
-        storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by)
+        storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
+                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"])
         self.study=study
         self.folder_ids={}
         for group in study.groups:
@@ -104,7 +147,7 @@ class Desktop:
                     state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note) for f in study.files]
         groups=[GroupRow(id=g.gid,title=g.title,note=g.title_note,reason=group_reason(g),
                          folderEvidence=g.destination_reason.split(" · ") if g.destination_reason else [],
-                         confidence=g.confidence,count=len(g.members))
+                         confidence=g.confidence,count=len(g.members),kind=g.title_kind)
                 for g in study.groups]
         return ScanResult(root=str(study.root),roots=list(map(str,study.roots)),files=files,groups=groups,options=settings,
                     layout=layout,
@@ -219,14 +262,13 @@ class Desktop:
                 g.title_kind,g.title_note="manual","사용자가 지정한 폴더 이름"
             self.plan=None
             return dict(title=title,note=g.title_note,reason=group_reason(g),layout=self.review({}))
-        if kind=="assign":feedback.assign(self.study,files,dest,**kw)
-        elif kind=="create":feedback.create(self.study,files,title,**kw)
-        elif kind=="split":feedback.split(self.study,g,files,title,**kw)
-        elif kind=="merge" and dest:feedback.merge(self.study,g,dest,**kw)
-        elif kind=="rename":feedback.rename(self.study,g,title,**kw)
-        elif kind=="course":feedback.set_course_title(self.study,g,title)
+        if kind=="assign":feedback.assign(self.study,files,dest,allow_cross_course=True)
+        elif kind=="create":feedback.create(self.study,files,title,allow_cross_course=True)
+        elif kind=="split":feedback.split(self.study,g,files,title,allow_cross_course=True)
+        elif kind=="merge" and dest:feedback.merge(self.study,g,dest,allow_cross_course=True)
+        elif kind=="rename":feedback.rename(self.study,g,title,allow_cross_course=True)
         elif kind in ("must","cannot","clear") and len(files)==2:
-            feedback.save_edit(self.study,relation=(*files,kind),**kw)
+            feedback.save_edit(self.study,relation=(*files,kind),allow_cross_course=True)
         else:raise ValueError("그룹과 파일 선택을 확인하세요.")
         self.plan=None
         return True
@@ -241,22 +283,67 @@ class Desktop:
 
     def preview(self,args) -> MovePreview:
         kind=args.get("kind","organize");token=uuid4().hex
-        self.plan=None
+        task_id=str(args.get("taskId") or "")
+        with self._cancel_lock:
+            self.plan=None
+        cancel_msg="되돌리기 작업을 취소했습니다." if kind=="undo" else "작업을 취소했습니다."
+        def check():
+            if self.cancel.is_set() or self.is_task_cancelled(task_id=task_id):
+                raise InterruptedError(cancel_msg)
+        check()
+        reporter=TaskProgress(self.status,phase="check",cancelable=True)
         if kind=="undo":
             log,records=storage.history_batch(args["batch"]) if "batch" in args else storage.latest()
             if not log:raise ValueError("되돌릴 이동 기록이 없습니다.")
             rows=[]
             indices=set()
             blocked=[]
-            for i,r in enumerate(records):
-                if storage.pending(r):
-                    reason=storage.restore_reason(r)
-                    rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason))
+            blocked_rows=[]
+            targets=[
+                (i,r) for i,r in enumerate(records)
+                if r["status"] in ("trashed","deleted") or storage.pending(r)
+            ]
+            works=[
+                item_work(
+                    int(r.get("size",0)),
+                    hash_reads=0 if r["status"] in ("trashed","deleted") else 1,
+                    io_ops=1,
+                )
+                for _,r in targets
+            ]
+            total_work=sum(works)
+            total_files=len(targets)
+            if total_files:
+                reporter.start("되돌릴 파일과 경로 확인 중",total_work,total_files,phase="check",cancelable=True)
+            done_work=0
+            for idx,((i,r),work) in enumerate(zip(targets,works)):
+                check()
+                read_bytes=0
+                def on_chunk(size):
+                    nonlocal read_bytes
+                    check()
+                    read_bytes+=size
+                    reporter.update(done_work+min(read_bytes,max(0,work-1)),total_work,idx,total_files)
+                chunk_cb=on_chunk if int(r.get("size",0))>1024*1024 else None
+                if r["status"] in ("trashed","deleted"):
+                    reason=storage.restore_reason(r,check=check)
+                    action="trash" if r["status"]=="trashed" else "delete"
+                    rows.append(MoveRow(name=Path(r["src"]).name,source=r["src"],target=r.get("representative") or r["dst"],skip=reason,action=action))
+                    item_row=dict(r,reason=reason)
+                    blocked.append(storage.result_line(item_row,undoing=True))
+                    blocked_rows.append(item_row)
+                else:
+                    reason=storage.restore_reason(r,check=check,on_chunk=chunk_cb)
+                    rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason,action="move"))
                     if reason:
-                        blocked.append(storage.result_line(dict(r,reason=reason),undoing=True))
+                        item_row=dict(r,reason=reason)
+                        blocked.append(storage.result_line(item_row,undoing=True))
+                        blocked_rows.append(item_row)
                     else:
                         indices.add(i)
-            plan=(log,indices,blocked)
+                done_work+=work
+                reporter.update(done_work,total_work,idx+1,total_files)
+            plan=(log,indices,blocked,blocked_rows)
         else:
             s=self.study
             if kind=="organize":
@@ -267,19 +354,44 @@ class Desktop:
                                         tuple(s.roots or [s.root]),destination,"existing",tuple(storage.file_identity(destination)))
                       for f in self.selected(args)]
             else:raise ValueError("지원하지 않는 작업입니다.")
-            plan=storage.confirm_plan(plan)
-            rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip) for p in plan]
-        self.plan=(token,kind,plan)
+            total_work=sum(storage._plan_item_work(item,hash_reads=1,io_ops=1) for item in plan)
+            if plan:
+                reporter.start("선택한 파일과 이동 경로 확인 중",total_work,len(plan),phase="check",cancelable=True)
+            plan=storage.confirm_plan(plan,check=check,progress=reporter.update)
+            rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip,
+                          action=p.mode if p.mode in ("trash","delete") else "move") for p in plan]
+        with self._cancel_lock:
+            if self.cancel.is_set() or (task_id and task_id in self._cancelled_tasks):
+                raise InterruptedError(cancel_msg)
+            self.plan=(token,kind,plan,task_id)
         return MovePreview(token=token,rows=rows)
 
     def execute(self,args):
-        if not self.plan or self.plan[0]!=args.get("token"):raise ValueError("미리보기를 다시 여세요.")
-        _,kind,plan=self.plan;self.plan=None
+        token=args.get("token")
+        task_id=str(args.get("taskId") or "")
+        with self._cancel_lock:
+            if (token and str(token) in self._cancelled_tokens) or (task_id and task_id in self._cancelled_tasks):
+                if self.plan and self.plan[0]==token:
+                    self.plan=None
+                raise InterruptedError("작업을 취소했습니다.")
+            if not self.plan or self.plan[0]!=token:
+                raise ValueError("미리보기를 다시 여세요.")
+            _,kind,plan,plan_task_id=self.plan
+            self.plan=None
+            if plan_task_id and plan_task_id in self._cancelled_tasks:
+                raise InterruptedError("되돌리기 작업을 취소했습니다." if kind=="undo" else "작업을 취소했습니다.")
+        detailed=args.get("detailed") is True
+        reporter=TaskProgress(self.status,phase="execute",cancelable=True)
         if kind=="undo":
-            log,indices,blocked=plan
-            return storage.undo(log,indices)+blocked
+            log,indices,blocked,blocked_rows=plan
+            if detailed:
+                return storage.undo(log,indices,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                    return_details=True,blocked_rows=blocked_rows)
+            return storage.undo(log,indices,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                return_details=False)+blocked
         if feedback.load([]).revision!=self.study.revision:raise ValueError("그룹이 변경됐습니다. 다시 분석하세요.")
-        return storage.move_files(plan)
+        return storage.move_files(plan,is_cancelled=self.cancel.is_set,reporter=reporter,
+                                  return_details=detailed,kind=kind)
 
     @overload
     def run(self,action:Literal["scan"],args) -> ScanResult: ...
@@ -299,8 +411,6 @@ class Desktop:
     def run(self,action:Literal["openDownloads"],args) -> bool: ...
     @overload
     def run(self,action:Literal["edit"],args) -> bool|dict: ...
-    @overload
-    def run(self,action:Literal["bridge"],args) -> str: ...
     @overload
     def run(self,action:Literal["detail","matrix","pair","cover"],args): ...
     def run(self,action,args):
@@ -330,9 +440,6 @@ class Desktop:
         if action=="openDownloads":
             os.startfile(storage.downloads_folder())
             return True
-        if action=="bridge":
-            from organizer.browser.browser_bridge import register
-            return str(register())
         if self._study is None or args.get("generation")!=self.generation:raise ValueError("목록을 다시 분석하세요.")
         if self.study.group_by=="extension" and (action in {"related","matrix","pair","cover"} or
                 (action=="edit" and args.get("kind")!="folderTitle")):
@@ -343,9 +450,7 @@ class Desktop:
         if action=="cover":
             g=self.group(args["group"])
             if g is None:raise ValueError("그룹을 선택하세요.")
-            if g.title_kind in {"lms","cover","manual","confirmed"}:return [g.title,g.title_note]
-            title,source=course_cover(g.members)
-            return [title or g.title,source]
+            return [g.title,g.title_note]
         if action not in ("detail","matrix","pair","edit","review","preview","execute"):raise ValueError("알 수 없는 작업입니다.")
         return getattr(self,action)(args)
 
@@ -394,23 +499,33 @@ def main():
         last_search=Event()
         for line in sys.stdin:
             request=json.loads(line)
-            if request["action"]=="cancel":desk.cancel.set()
+            if request["action"]=="cancel":desk.request_cancel(str(request.get("taskId") or ""))
             elif request["action"] in ("search","cancelSearch"):
                 last_search.set()
                 if request["action"]=="search":
                     last_search=Event()
                     searches.put((request,last_search))
             else:pending.put(request)
-        last_search.set();searches.put(None);desk.cancel.set();pending.put(None)
+        last_search.set();searches.put(None);desk.request_cancel();pending.put(None)
     Thread(target=receive,daemon=True).start()
     while (req:=pending.get()) is not None:
         try:
-            if req["action"] in ("scan","search"):desk.cancel.clear()
-            value=desk.run(req["action"],req.get("args",{}))
+            args=req.get("args",{})
+            if req["action"]=="execute":
+                if desk.is_task_cancelled(task_id=str(args.get("taskId") or ""),token=str(args.get("token") or "")):
+                    raise InterruptedError("작업을 취소했습니다.")
+                desk.cancel.clear()
+            elif req["action"]=="preview":
+                if desk.is_task_cancelled(task_id=str(args.get("taskId") or "")):
+                    raise InterruptedError("되돌리기 작업을 취소했습니다." if args.get("kind")=="undo" else "작업을 취소했습니다.")
+                desk.cancel.clear()
+            elif req["action"] in ("scan","search"):
+                desk.cancel.clear()
+            value=desk.run(req["action"],args)
             emit(dict(id=req["id"],ok=True,value=value))
         except Exception as exc:
-            emit(dict(id=req["id"],ok=False,error=str(exc) or type(exc).__name__,
-                      code="courseConflict" if isinstance(exc,feedback.CourseConflict) else "error"))
+            code="cancelled" if isinstance(exc,InterruptedError) else "courseConflict" if isinstance(exc,feedback.CourseConflict) else "error"
+            emit(dict(id=req["id"],ok=False,error=str(exc) or type(exc).__name__,code=code))
     search_thread.join()
 
 if __name__=="__main__":main()

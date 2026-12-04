@@ -6,11 +6,10 @@
 
 | 변경할 내용 | 먼저 볼 파일 | 확인할 동작 |
 | --- | --- | --- |
-| 파일명·용어·그룹 추천 | [features.py](organizer/analysis/features.py), [terms.json](organizer/analysis/terms.json), [similarity.py](organizer/analysis/similarity.py), [clustering.py](organizer/analysis/clustering.py) | 같은 과목 자료가 묶이고, 이름이 비슷한 다른 과목은 따로 남는지 |
-| 문서 본문·과목명 추출 | [readers.py](organizer/analysis/readers.py), [refinement.py](organizer/analysis/refinement.py), [course_titles.py](organizer/analysis/course_titles.py) | 본문 분석 설정을 바꾸면 애매한 파일의 추천이 어떻게 달라지는지 |
+| 파일명·용어·URL·세션 추천 | [features.py](organizer/analysis/features.py), [profiles.py](organizer/analysis/profiles.py), [url_origin.py](organizer/analysis/url_origin.py), [similarity.py](organizer/analysis/similarity.py), [clustering.py](organizer/analysis/clustering.py) | 같은 작업·연속 회차·세션 자료가 묶이고, 타 사이트·다른 주제는 분리되는지 |
+| 문서 본문·동반 파일 | [readers.py](organizer/analysis/readers.py), [refinement.py](organizer/analysis/refinement.py) | 본문 분석과 동반 파일 흡수가 애매한 파일 추천에 어떻게 반영되는지 |
 | 화면·데스크톱 서비스 | [desktop/renderer.js](desktop/renderer.js), [desktop/main.cjs](desktop/main.cjs), [desktop_service.py](organizer/desktop_service.py) | 화면에서 누른 동작이 Python 서비스까지 전달되고 결과가 표시되는지 |
 | 사용자 편집·파일 이동 | [feedback.py](organizer/files/feedback.py), [constraints.py](organizer/analysis/constraints.py), [storage.py](organizer/files/storage.py) | 수정한 소속이 재분석 후 유지되는지, 이동·복원 때 동명 파일을 보호하는지 |
-| 브라우저 출처 | [browser_extension/](browser_extension/), [browser_bridge.py](organizer/browser/browser_bridge.py), [capture_host.py](organizer/browser/capture_host.py), [course_source.py](organizer/analysis/course_source.py) | 다운로드한 파일에 해당 페이지의 제목·경로가 붙는지 |
 
 전체 처리 순서와 신뢰도 기준은 [분석 설계](docs/analysis.md)에서 볼 수 있습니다.
 

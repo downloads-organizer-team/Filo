@@ -6,7 +6,7 @@ const {createInterface} = require("node:readline");
 const path = require("node:path");
 
 const root = path.dirname(__dirname);
-const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","review","matrix","pair","preview","execute","edit","cover","openDownloads","bridge","beginRename","renameEntry","doubleClickTime"]);
+const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","review","matrix","pair","preview","execute","edit","cover","openDownloads","beginRename","renameEntry","doubleClickTime"]);
 const pending = new Map();
 const iconCache = new Map();
 const searchRows = new Map();
@@ -176,11 +176,10 @@ ipcMain.handle("desktop",async(event,action,args={})=>{
         searchRows.set(row.id,row);
       });
     }
-    if (action==="bridge" && reply.ok) clipboard.writeText(reply.value);
     return reply;
   } finally {if (writes) mutating=false;}
 });
-ipcMain.on("cancel",event=>{if(isLocal(event) && child) child.stdin.write('{"action":"cancel"}\n');});
+ipcMain.on("cancel",(event,taskId="")=>{if(isLocal(event) && child) child.stdin.write(JSON.stringify({action:"cancel",taskId:typeof taskId==="string"?taskId:""})+"\n");});
 ipcMain.on("cancel-search",event=>{
   if(!isLocal(event))return;
   searchRevision++;searchRows.clear();
@@ -199,7 +198,7 @@ function createWindow() {
   window.webContents.on("will-navigate",event=>event.preventDefault());
   window.once("ready-to-show",()=>window.show());
   window.on("close",event=>{
-    if(mutating){event.preventDefault();window.webContents.send("scan-status","파일 이동을 마친 뒤 창을 닫을 수 있어요.");}
+    if(mutating){event.preventDefault();window.webContents.send("scan-status",{toast:"파일 처리를 마친 뒤 창을 닫을 수 있어요."});}
   });
   window.loadFile(path.join(__dirname,"index.html"));
 }
