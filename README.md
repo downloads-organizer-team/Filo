@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v1.2.1/Filo-1.2.1-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v1.2.1-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v1.2.1 Windows x64 설치 파일 받기"></a>
+  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v1.3.0/Filo-1.3.0-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v1.3.0-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v1.3.0 Windows x64 설치 파일 받기"></a>
 </p>
 <p align="center">
   <a href="#빠른-시작">빠른 시작</a> ·
