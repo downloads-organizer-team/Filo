@@ -7,14 +7,20 @@ def file_uid(path,st):
     birth=getattr(st,"st_birthtime_ns",0)
     return f"{st.st_dev:x}:{st.st_ino:x}:{birth:x}" if st.st_ino else os.path.normcase(str(path))
 
-def check_directory(path):
+def check_directory(path, verified=None):
     path=Path(path)
+    if verified is not None:
+        key=os.path.normcase(str(path))
+        if key in verified:
+            return path
     if not path.is_absolute() or path.resolve()!=path:raise OSError("절대 폴더 경로를 확인하세요.")
     for part in (path,*path.parents):
         info=part.lstat()
         if (not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode)
                 or getattr(info,"st_file_attributes",0)&stat.FILE_ATTRIBUTE_REPARSE_POINT):
             raise OSError("폴더 또는 연결 경로를 확인하세요.")
+    if verified is not None:
+        verified.add(key)
     return path
 
 

@@ -1,6 +1,6 @@
 #define AppName "Filo"
 #define Publisher "Downloads Organizer Team"
-#define ProjectURL "https://github.com/downloads-organizer-team/downloads-organizer"
+#define ProjectURL "https://github.com/downloads-organizer-team/Filo"
 
 [Setup]
 AppId={{BD44DEAC-A699-4C71-B471-9ABE30C90184}

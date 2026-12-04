@@ -146,7 +146,9 @@ function endTask(message=""){
   status(message,false);
 }
 function setBusy(value){
-  busy=value;document.querySelector('[data-action="scan"]').disabled=value;updateReviewBar();
+  busy=value;
+  document.querySelectorAll('[data-action="scan"],[data-action="undo"],[data-action="sources"],[data-action="history"]').forEach(b=>b.disabled=value);
+  updateReviewBar();
   document.querySelectorAll("[data-folder-check],[data-check],#all-check").forEach(box=>box.disabled=value);
   document.querySelectorAll('[data-file-edit],[data-action="groupRename"],[data-action="groupMenu"]').forEach(b=>b.disabled=value||(!b.matches('[data-action="groupRename"]')&&!editableIds().length));
 }
@@ -961,11 +963,11 @@ async function executePlan(token, mode="move", existingTask=null){
   }
   finally{endTask();setBusy(false);}
   const diskChanged=!report||Array.isArray(report)||!report.cancelled||((report.summary?.moved||0)+(report.summary?.trashed||0)+(report.summary?.deleted||0)+(report.summary?.rollbackFailed||0))>0;
-  if(data&&diskChanged)await scan(options,false);
+  showExecutionResultDialog(report);
+  if(data&&diskChanged)scan(options,false).catch(errorDialog);
   if($("#external-query").value.trim()){
     if(view==="search")liveSearch();else retryOnReturn=true;
   }
-  showExecutionResultDialog(report);
 }
 function showPreviewDialog(kind, result, args={}){
   const mode=kind==="undo"?"undo":"move";

@@ -1,6 +1,7 @@
 from datetime import datetime
 from dataclasses import dataclass, replace
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from pathlib import Path
 from organizer import APP_ROOT
@@ -12,10 +13,13 @@ import json
 import os
 import re
 import stat
+from threading import Lock
 from organizer.models import File, HistoryEvent
 from organizer.files.scanner import check_directory, file_uid
 from organizer.analysis.eligibility import MIN_UNIQUE, check_source, checksum, minimum_reason
 from organizer.analysis.scan_progress import item_work
+
+_DEFAULT_CHECKSUM = checksum
 
 HOME=Path(os.environ["MOA_HOME"]) if os.environ.get("MOA_HOME") else Path(os.environ.get("LOCALAPPDATA",str(Path.home())))/"MoaFileReview"
 
@@ -173,6 +177,61 @@ def save(p,batch):
         os.replace(temp,p)
     finally:temp.unlink(missing_ok=True)
 
+
+def wal_path(log: Path) -> Path:
+    return log.with_suffix(".wal")
+
+
+def replay_wal(log: Path, rows: list[dict]) -> bool:
+    wal = wal_path(log)
+    if not wal.is_file():
+        return False
+    try:
+        with wal.open("r", encoding="utf-8") as stream:
+            for line in stream:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    entry = json.loads(line)
+                except ValueError:
+                    break  # Ignore a torn trailing line from an unexpected shutdown.
+                idx = entry.get("i")
+                updates = entry.get("u")
+                if isinstance(idx, int) and 0 <= idx < len(rows) and isinstance(updates, dict):
+                    rows[idx].update(updates)
+    except OSError:
+        return False
+    return True
+
+
+class BatchJournal:
+    """Append-only WAL flushed to OS kernel per transition, compacted with 1 fsync on commit."""
+
+    def __init__(self, log: Path, rows: list[dict]):
+        self.log = log
+        self.rows = rows
+        self._wal = wal_path(log)
+        self._fp = self._wal.open("a", encoding="utf-8")
+
+    def record(self, index: int, **updates):
+        self.rows[index].update(updates)
+        if self._fp is not None:
+            self._fp.write(json.dumps({"i": index, "u": updates}, ensure_ascii=False, separators=(",", ":")) + "\n")
+            self._fp.flush()
+
+    def close(self):
+        if self._fp is not None:
+            try:
+                self._fp.close()
+            finally:
+                self._fp = None
+
+    def commit(self):
+        self.close()
+        save(self.log, self.rows)
+        self._wal.unlink(missing_ok=True)
+
 def relocate(src,dst):
     # On Windows MoveFileEx without REPLACE_EXISTING refuses a competing destination.
     if os.name=="nt":
@@ -253,16 +312,38 @@ def folder_name(title):
     return name
 
 
-def check_group_paths(root, source, target, roots=None, mode="new"):
-    root=check_directory(root)
+def _check_regular_entry_path(path: Path, parent_verified: bool) -> bool:
+    if not path.is_absolute():
+        return False
+    if parent_verified and path.name not in ("", ".", ".."):
+        try:
+            info = path.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                return False
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            return False
+    return path.resolve() == path
+
+
+def check_group_paths(root, source, target, roots=None, mode="new", *, verified=None):
+    root=check_directory(root, verified)
     roots=tuple(map(Path,roots)) if roots else (root,)
+    for source_root in roots:check_directory(source_root, verified)
+    check_directory(source.parent, verified)
+    src_parent_ok = verified is not None and os.path.normcase(str(source.parent)) in verified
+    tgt_parent_ok = verified is not None and (
+        os.path.normcase(str(target.parent)) in verified
+        or (mode == "new" and os.path.normcase(str(target.parent.parent)) in verified)
+    )
     if (not source.is_absolute() or not target.is_absolute()
             or not any(source.is_relative_to(p) and source!=p for p in roots)
-            or source.resolve()!=source or target.parent.resolve()!=target.parent
+            or not _check_regular_entry_path(source, src_parent_ok)
+            or not _check_regular_entry_path(target.parent, tgt_parent_ok)
             or (target.parent.parent!=root if mode=="new" else target.parent!=root)):
         raise OSError("다운로드 안의 원래 경로를 확인할 수 없습니다.")
-    for source_root in roots:check_directory(source_root)
-    check_directory(source.parent)
     if os.path.lexists(target.parent):
         info = target.parent.lstat()
         if not stat.S_ISDIR(info.st_mode) or stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -272,8 +353,9 @@ def check_group_paths(root, source, target, roots=None, mode="new"):
 def plan_group_folders(study, selected=None, destination=None, mode="new", *, file_ids=None, progress=None):
     if mode not in ("new","existing","reuse"):raise ValueError("대상 폴더 방식을 확인하세요.")
     if mode=="existing" and destination is None:raise ValueError("대상 폴더를 선택하세요.")
-    explicit_destination = check_directory(Path(destination)) if destination is not None else None
-    default_destination = explicit_destination or check_directory(study.root)
+    verified = set()
+    explicit_destination = check_directory(Path(destination), verified) if destination is not None else None
+    default_destination = explicit_destination or check_directory(study.root, verified)
     roots=tuple(study.roots or [study.root])
     plan = []
     names_by_parent = defaultdict(set)
@@ -307,11 +389,11 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
                     skip = "대표 파일이 삭제 대상에 포함되어 있습니다."
                 else:
                     try:
-                        if not any(file.path.is_relative_to(p) and file.path != p for p in roots) or file.path.resolve() != file.path:
-                            raise OSError("원본 폴더 안의 원래 경로를 확인할 수 없습니다.")
                         for source_root in roots:
-                            check_directory(source_root)
-                        check_directory(file.path.parent)
+                            check_directory(source_root, verified)
+                        check_directory(file.path.parent, verified)
+                        if not any(file.path.is_relative_to(p) and file.path != p for p in roots) or not _check_regular_entry_path(file.path, True):
+                            raise OSError("원본 폴더 안의 원래 경로를 확인할 수 없습니다.")
                         check_source(file)
                         check_source(rep)
                     except (OSError, RuntimeError) as error:
@@ -344,7 +426,7 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
         parent_error=""
         if move_mode=="existing":
             try:
-                info=check_directory(parent).stat()
+                info=check_directory(parent, verified).stat()
                 folder_id=(info.st_dev,info.st_ino)
             except OSError as error:
                 parent_error=str(error)
@@ -354,7 +436,7 @@ def plan_group_folders(study, selected=None, destination=None, mode="new", *, fi
             try:
                 if parent_error or file.hold_reason:raise OSError(parent_error or file.hold_reason)
                 check_source(file)
-                check_group_paths(parent, file.path, target, roots, move_mode)
+                check_group_paths(parent, file.path, target, roots, move_mode, verified=verified)
                 if target == file.path:
                     skip = "이미 정리됨"
                 elif os.path.lexists(target) or target in reserved:
@@ -384,11 +466,75 @@ def _plan_item_work(item, *, hash_reads: int = 1, io_ops: int = 1) -> int:
     return item_work(size, hash_reads=hash_reads, io_ops=io_ops)
 
 
+def _parallel_hashes(entries, *, check=None, on_progress=None):
+    """Hash unique (path, size, work) entries across up to 4 worker threads."""
+    results = {}
+    errors = {}
+    if not entries:
+        return results, errors
+    lock = Lock()
+    done_work = 0
+    done_files = 0
+    total_work = sum(w for _, _, w in entries)
+    total_files = len(entries)
+
+    def _run_one(path, size, work):
+        nonlocal done_work, done_files
+        if check:
+            check()
+        reported = 0
+
+        def on_chunk(n):
+            nonlocal done_work, reported
+            if check:
+                check()
+            step = min(n, max(0, (work - 1) - reported))
+            if step > 0:
+                reported += step
+                if on_progress:
+                    with lock:
+                        done_work = min(total_work, done_work + step)
+                        on_progress(done_work, total_work, done_files, total_files)
+
+        try:
+            digest = checksum(path, on_chunk) if (check or on_progress) and size > 1024 * 1024 else checksum(path)
+            return digest, None
+        except InterruptedError:
+            raise
+        except OSError as error:
+            return None, error
+        finally:
+            rem = work - reported
+            with lock:
+                done_work = min(total_work, done_work + max(0, rem))
+                done_files += 1
+                if on_progress:
+                    on_progress(done_work, total_work, done_files, total_files)
+
+    workers = min(4, os.cpu_count() or 2)
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        future_map = {pool.submit(_run_one, p, s, w): p for p, s, w in entries}
+        for fut in as_completed(future_map):
+            path = future_map[fut]
+            try:
+                digest, err = fut.result()
+                if err is not None:
+                    errors[path] = err
+                else:
+                    results[path] = digest
+            except InterruptedError:
+                for pending_f in future_map:
+                    pending_f.cancel()
+                raise
+    return results, errors
+
+
 def confirm_plan(plan, *, check=None, progress=None):
     """Bind the confirmation to the bytes on disk and recheck the folder threshold."""
     result = []
     seen = set()
     reserved = set()
+    verified = set()
     planned_deletions = {item.file.path for item in plan if item.mode in ("trash", "delete") and not item.skip}
     works = [_plan_item_work(item, hash_reads=1, io_ops=1) for item in plan]
     total_work = sum(works)
@@ -396,6 +542,21 @@ def confirm_plan(plan, *, check=None, progress=None):
     done_work = 0
     if progress:
         progress(0, total_work, 0, total_files, force=True)
+
+    pre_hashes = {}
+    pre_errors = {}
+    use_parallel = len(plan) >= 8 and checksum is _DEFAULT_CHECKSUM
+    if use_parallel:
+        unique_targets = {}
+        for item, work in zip(plan, works):
+            if item.skip:
+                continue
+            unique_targets.setdefault(item.file.path, (item.file.size, work))
+            if item.mode in ("trash", "delete") and item.representative is not None:
+                unique_targets.setdefault(item.representative.path, (item.representative.size, item_work(item.representative.size, hash_reads=1, io_ops=1)))
+        entries = [(p, s, w) for p, (s, w) in unique_targets.items()]
+        pre_hashes, pre_errors = _parallel_hashes(entries, check=check, on_progress=progress)
+
     for idx, (item, work) in enumerate(zip(plan, works)):
         if check:
             check()
@@ -410,6 +571,10 @@ def confirm_plan(plan, *, check=None, progress=None):
                 progress(done_work + min(read_bytes, max(0, work - 1)), total_work, idx, total_files)
 
         def hash_file(path, size):
+            if path in pre_errors:
+                raise pre_errors[path]
+            if path in pre_hashes:
+                return pre_hashes[path]
             if (check or progress) and size > 1024 * 1024:
                 return checksum(path, on_chunk)
             return checksum(path)
@@ -440,7 +605,7 @@ def confirm_plan(plan, *, check=None, progress=None):
             else:
                 try:
                     if item.destination:
-                        check_group_paths(item.destination,item.file.path,item.target,item.roots,item.mode)
+                        check_group_paths(item.destination,item.file.path,item.target,item.roots,item.mode,verified=verified)
                     if os.path.lexists(item.target) or item.target in reserved:
                         raise OSError("목적지에 같은 이름이 있습니다.")
                     check_source(item.file)
@@ -459,8 +624,10 @@ def confirm_plan(plan, *, check=None, progress=None):
                     item = replace(item,skip=str(error))
         result.append(item)
         done_work += work
-        if progress:
+        if progress and not use_parallel:
             progress(done_work, total_work, idx + 1, total_files)
+    if progress and use_parallel:
+        progress(total_work, total_work, total_files, total_files, force=True)
     return apply_minimum(result)
 
 
@@ -491,19 +658,19 @@ def history_lock():
                 fcntl.flock(stream, fcntl.LOCK_UN)
 
 
-def file_identity(directory):
-    info = check_directory(directory).stat()
+def file_identity(directory, verified=None):
+    info = check_directory(directory, verified).stat()
     return [info.st_dev,info.st_ino]
 
 
-def validate_destination(row, created=None):
+def validate_destination(row, created=None, *, verified=None):
     if not row.get("group_root"):
         return
     root = Path(row["group_root"])
     src, dst = Path(row["src"]), Path(row["dst"])
-    check_group_paths(root,src,dst,row.get("source_roots"),row.get("destination_mode","new"))
+    check_group_paths(root,src,dst,row.get("source_roots"),row.get("destination_mode","new"),verified=verified)
     expected = created or row.get("destination_id")
-    if expected and file_identity(dst.parent) != expected:
+    if expected and file_identity(dst.parent, verified) != expected:
         raise OSError("대상 폴더가 바뀌었습니다.")
 
 
@@ -564,6 +731,7 @@ def execute_moves(
     rows = []
     reserved = set()
     seen = set()
+    verified = set()
     planned_deletions = {item.file.path for item in plan if item.mode in ("trash", "delete") and not item.skip}
 
     check_works = [_plan_item_work(item, hash_reads=1, io_ops=1) for item in plan]
@@ -574,6 +742,27 @@ def execute_moves(
 
     done_check = 0
     try:
+        pre_hashes = {}
+        pre_errors = {}
+        use_parallel = total_plan >= 8 and checksum is _DEFAULT_CHECKSUM
+        if use_parallel:
+            unique_targets = {}
+            for item, work in zip(plan, check_works):
+                if item.skip:
+                    continue
+                unique_targets.setdefault(item.file.path, (item.file.size, work))
+                if item.mode in ("trash", "delete") and item.representative is not None:
+                    unique_targets.setdefault(
+                        item.representative.path,
+                        (item.representative.size, item_work(item.representative.size, hash_reads=1, io_ops=1)),
+                    )
+            entries = [(p, s, w) for p, (s, w) in unique_targets.items()]
+            pre_hashes, pre_errors = _parallel_hashes(
+                entries,
+                check=check_cancel,
+                on_progress=reporter.update if reporter else None,
+            )
+
         for idx, (item, work) in enumerate(zip(plan, check_works)):
             check_cancel()
             f, target = item.file, item.target
@@ -587,6 +776,10 @@ def execute_moves(
                     reporter.update(done_check + min(read_bytes, max(0, work - 1)), total_check_work, idx, total_plan)
 
             def hash_for_check(path, size):
+                if path in pre_errors:
+                    raise pre_errors[path]
+                if path in pre_hashes:
+                    return pre_hashes[path]
                 if (is_cancelled or check or reporter) and size > 1024 * 1024:
                     return checksum(path, on_check_chunk)
                 return checksum(path)
@@ -619,7 +812,7 @@ def execute_moves(
                 except (OSError, RuntimeError) as error:
                     row.update(status="skipped",reason=str(error))
                 done_check += work
-                if reporter:
+                if reporter and not use_parallel:
                     reporter.update(done_check, total_check_work, idx + 1, total_plan)
                 continue
             root = item.destination or group_root
@@ -633,7 +826,7 @@ def execute_moves(
             try:
                 if item.skip:
                     raise OSError(item.skip)
-                validate_destination(row)
+                validate_destination(row, verified=verified)
                 if item.mode == "new" and os.path.lexists(target.parent):
                     raise OSError("미리보기 후 새 폴더 위치가 사용 중입니다.")
                 check_source(f)
@@ -651,8 +844,10 @@ def execute_moves(
             except (OSError, RuntimeError) as error:
                 row.update(status="skipped",reason=str(error))
             done_check += work
-            if reporter:
+            if reporter and not use_parallel:
                 reporter.update(done_check, total_check_work, idx + 1, total_plan)
+        if reporter and use_parallel:
+            reporter.update(total_check_work, total_check_work, total_plan, total_plan, force=True)
     except InterruptedError:
         if return_details:
             return build_execution_result([], kind=kind, cancelled=True, unprocessed_count=total_plan)
@@ -671,218 +866,183 @@ def execute_moves(
     rows[0]["transaction"] = "moving"
     save(log,rows)
 
-    # Phase 2: Perform file moves BEFORE duplicate deletions so cancelling mid-move never
-    # prematurely trashes or deletes duplicate files.
-    move_pairs = [
-        (row, item)
-        for row, item in zip(rows, plan)
-        if item.mode not in ("trash", "delete") and row["status"] == "planned"
-    ]
-    move_works = [item_work(item.file.size, hash_reads=1, io_ops=2) for _, item in move_pairs]
-    total_move_work = sum(move_works)
-    total_move_files = len(move_pairs)
-    if reporter and total_move_files:
-        reporter.start("파일 이동 중", total_move_work, total_move_files, phase="execute", cancelable=True)
-
-    created = {}
-    moved_rows = []
-    moved_targets = {}
-    moved_uids = {}
-    cancelled_flag = False
-    done_move = 0
-
-    for idx, ((row, item), work) in enumerate(zip(move_pairs, move_works)):
-        if cancelled():
-            cancelled_flag = True
-            break
-        src, dst = item.file.path, item.target
-        read_bytes = 0
-
-        def on_move_chunk(size):
-            nonlocal read_bytes
-            if cancelled():
-                raise InterruptedError("작업을 취소했습니다.")
-            read_bytes += size
-            if reporter:
-                reporter.update(done_move + min(read_bytes, max(0, work - 1)), total_move_work, idx, total_move_files)
-
-        try:
-            validate_destination(row,created.get(dst.parent))
-            check_source(item.file)
-            digest = (
-                checksum(src, on_move_chunk)
-                if (is_cancelled or reporter) and item.file.size > 1024 * 1024
-                else checksum(src)
-            )
-            if cancelled():
-                cancelled_flag = True
-                break
-            if digest != row["sha"]:
-                raise OSError("미리보기 후 파일 내용이 바뀌었습니다.")
-            if item.mode=="new" and dst.parent not in created:
-                dst.parent.mkdir()
-                row["created_dir"] = created[dst.parent] = file_identity(dst.parent)
-            if dst.parent in created:
-                row["destination_id"] = created[dst.parent]
-            validate_destination(row)
-            row["status"] = "moving"
-            save(log,rows)
-            relocate(src,dst)
-            row["status"] = "moved"
-            row["dst_uid"] = file_uid(dst,dst.lstat())
-            moved_rows.append(row)
-            moved_targets[src] = dst
-            moved_uids[src] = row["dst_uid"]
-        except InterruptedError:
-            cancelled_flag = True
-            break
-        except (OSError,RuntimeError) as error:
-            if row["status"]=="moving":
-                reconcile(row)
-            if row["status"]!="moved":
-                row.update(status="skipped",reason=str(error))
-        save(log,rows)
-        done_move += work
-        if reporter:
-            reporter.update(done_move, total_move_work, idx + 1, total_move_files)
-
-    # Phase 3: Process duplicate trash/delete AFTER moves succeed, resolving any moved representative.
-    dup_pairs = [
-        (row, item)
-        for row, item in zip(rows, plan)
-        if item.mode in ("trash", "delete") and row["status"] == "planned"
-    ]
-    if not cancelled_flag and dup_pairs:
-        dup_works = [
-            item_work(
-                item.file.size + (item.representative.size if item.representative else 0),
-                hash_reads=1,
-                io_ops=2,
-            )
-            for _, item in dup_pairs
+    journal = BatchJournal(log, rows)
+    try:
+        # Phase 2: Perform file moves BEFORE duplicate deletions so cancelling mid-move never
+        # prematurely trashes or deletes duplicate files.
+        move_pairs = [
+            (row_idx, row, item)
+            for row_idx, (row, item) in enumerate(zip(rows, plan))
+            if item.mode not in ("trash", "delete") and row["status"] == "planned"
         ]
-        total_dup_work = sum(dup_works)
-        total_dup_files = len(dup_pairs)
-        if reporter:
-            reporter.start("중복 파일 정리 중", total_dup_work, total_dup_files, phase="execute", cancelable=True)
-        done_dup = 0
-        for idx, ((row, item), work) in enumerate(zip(dup_pairs, dup_works)):
+        move_works = [item_work(0, hash_reads=0, io_ops=1) for _, _, _ in move_pairs]
+        total_move_work = sum(move_works)
+        total_move_files = len(move_pairs)
+        if reporter and total_move_files:
+            reporter.start("파일 이동 중", total_move_work, total_move_files, phase="execute", cancelable=True)
+
+        created = {}
+        moved_rows = []
+        moved_targets = {}
+        moved_uids = {}
+        cancelled_flag = False
+        done_move = 0
+
+        for idx, ((row_idx, row, item), work) in enumerate(zip(move_pairs, move_works)):
             if cancelled():
                 cancelled_flag = True
                 break
-            src = item.file.path
-            rep = item.representative
-            read_bytes = 0
-
-            def on_dup_chunk(size):
-                nonlocal read_bytes
-                if cancelled():
-                    raise InterruptedError("작업을 취소했습니다.")
-                read_bytes += size
-                if reporter:
-                    reporter.update(done_dup + min(read_bytes, max(0, work - 1)), total_dup_work, idx, total_dup_files)
-
-            def hash_for_dup(path, size):
-                if (is_cancelled or reporter) and size > 1024 * 1024:
-                    return checksum(path, on_dup_chunk)
-                return checksum(path)
-
+            src, dst = item.file.path, item.target
             try:
-                rep_path = moved_targets.get(rep.path, rep.path) if rep is not None else None
-                if rep is None or rep_path is None or not os.path.lexists(rep_path):
-                    raise OSError("대표 파일이 없어 중복 정리를 건너뜁니다.")
+                validate_destination(row, created.get(dst.parent), verified=verified)
                 check_source(item.file)
-                if rep.path in moved_targets:
-                    _check_moved_representative(rep_path, moved_uids[rep.path])
-                else:
-                    check_source(rep)
-                if hash_for_dup(src, item.file.size) != row["sha"] or hash_for_dup(rep_path, rep.size) != row["sha"]:
-                    raise OSError("미리보기 후 파일 내용이 바뀌었습니다.")
                 if cancelled():
                     cancelled_flag = True
                     break
-                row["representative"] = str(rep_path)
-                row["dst"] = str(rep_path)
-                row["status"] = "deleting"
-                save(log,rows)
-                if item.mode == "trash":
-                    send_to_trash(src)
-                    row["status"] = "trashed"
-                else:
-                    os.remove(src)
-                    row["status"] = "deleted"
+                updates = {}
+                if item.mode == "new" and dst.parent not in created:
+                    dst.parent.mkdir()
+                    created[dst.parent] = file_identity(dst.parent, verified)
+                    updates["created_dir"] = created[dst.parent]
+                if dst.parent in created:
+                    updates["destination_id"] = created[dst.parent]
+                if updates:
+                    row.update(updates)
+                validate_destination(row, created.get(dst.parent), verified=verified)
+                updates["status"] = "moving"
+                journal.record(row_idx, **updates)
+                relocate(src, dst)
+                dst_uid = file_uid(dst, dst.lstat())
+                journal.record(row_idx, status="moved", dst_uid=dst_uid)
+                moved_rows.append((row_idx, row))
+                moved_targets[src] = dst
+                moved_uids[src] = dst_uid
             except InterruptedError:
                 cancelled_flag = True
                 break
-            except (OSError,RuntimeError) as error:
-                if row["status"]=="deleting":
+            except (OSError, RuntimeError) as error:
+                if row["status"] == "moving":
                     reconcile(row)
-                if row["status"] not in ("trashed","deleted"):
-                    row.update(status="skipped",reason=str(error))
-            save(log,rows)
-            done_dup += work
-            if reporter:
-                reporter.update(done_dup, total_dup_work, idx + 1, total_dup_files)
-
-    if cancelled_flag:
-        unprocessed_ids = set()
-        for row in rows:
-            reconcile(row)
-            if row["status"] == "planned":
-                row.update(status="skipped", reason="사용자 취소로 처리하지 않음")
-                unprocessed_ids.add(id(row))
-        rolled_back_ids = set()
-        rollback_failed_ids = set()
-        if moved_rows:
-            rb_works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=2) for r in moved_rows]
-            total_rb_work = sum(rb_works)
-            total_rb_files = len(moved_rows)
-            if reporter:
-                reporter.start(
-                    f"작업 취소됨 · 이미 이동한 {total_rb_files}개 파일 원위치 복구 중",
-                    total_rb_work,
-                    total_rb_files,
-                    phase="rollback",
-                    cancelable=False,
-                )
-            done_rb = 0
-            restored_back = {}
-            for idx, (row, work) in enumerate(zip(reversed(moved_rows), reversed(rb_works))):
-                restore_row(log, rows, row)
-                if row["status"] == "undone":
-                    row["reason"] = "작업 취소로 원위치 복구됨"
-                    rolled_back_ids.add(id(row))
-                    restored_back[row["dst"]] = row["src"]
+                if row["status"] != "moved":
+                    journal.record(row_idx, status="skipped", reason=str(error))
                 else:
-                    rollback_failed_ids.add(id(row))
-                save(log, rows)
-                done_rb += work
-                if reporter:
-                    reporter.update(done_rb, total_rb_work, idx + 1, total_rb_files)
-            if restored_back:
-                for row in rows:
-                    if row["status"] in ("trashed", "deleted") and row.get("representative") in restored_back:
-                        restored_rep = restored_back[row["representative"]]
-                        row["representative"] = restored_rep
-                        row["dst"] = restored_rep
-            remove_empty_group_dirs(rows)
-        rows[0]["transaction"] = "finished"
-        save(log, rows)
-        if return_details:
-            return build_execution_result(
-                rows,
-                kind=kind,
-                cancelled=True,
-                rolled_back_ids=rolled_back_ids,
-                rollback_failed_ids=rollback_failed_ids,
-                unprocessed_ids=unprocessed_ids,
-            )
-        return [result_line(r) for r in rows]
+                    journal.record(row_idx, status=row["status"], reason=row.get("reason", ""))
+            done_move += work
+            if reporter:
+                reporter.update(done_move, total_move_work, idx + 1, total_move_files)
 
-    finish_move(log,rows)
-    if return_details:
-        return build_execution_result(rows, kind=kind, cancelled=False)
-    return [result_line(r) for r in rows]
+        # Phase 3: Process duplicate trash/delete AFTER moves succeed, resolving any moved representative.
+        dup_pairs = [
+            (row_idx, row, item)
+            for row_idx, (row, item) in enumerate(zip(rows, plan))
+            if item.mode in ("trash", "delete") and row["status"] == "planned"
+        ]
+        if not cancelled_flag and dup_pairs:
+            dup_works = [item_work(0, hash_reads=0, io_ops=2) for _, _, _ in dup_pairs]
+            total_dup_work = sum(dup_works)
+            total_dup_files = len(dup_pairs)
+            if reporter:
+                reporter.start("중복 파일 정리 중", total_dup_work, total_dup_files, phase="execute", cancelable=True)
+            done_dup = 0
+            for idx, ((row_idx, row, item), work) in enumerate(zip(dup_pairs, dup_works)):
+                if cancelled():
+                    cancelled_flag = True
+                    break
+                src = item.file.path
+                rep = item.representative
+                try:
+                    rep_path = moved_targets.get(rep.path, rep.path) if rep is not None else None
+                    if rep is None or rep_path is None or not os.path.lexists(rep_path):
+                        raise OSError("대표 파일이 없어 중복 정리를 건너뜁니다.")
+                    check_source(item.file)
+                    if rep.path in moved_targets:
+                        _check_moved_representative(rep_path, moved_uids[rep.path])
+                    else:
+                        check_source(rep)
+                    if cancelled():
+                        cancelled_flag = True
+                        break
+                    journal.record(row_idx, representative=str(rep_path), dst=str(rep_path), status="deleting")
+                    if item.mode == "trash":
+                        send_to_trash(src)
+                        journal.record(row_idx, status="trashed")
+                    else:
+                        os.remove(src)
+                        journal.record(row_idx, status="deleted")
+                except InterruptedError:
+                    cancelled_flag = True
+                    break
+                except (OSError, RuntimeError) as error:
+                    if row["status"] == "deleting":
+                        reconcile(row)
+                    if row["status"] not in ("trashed", "deleted"):
+                        journal.record(row_idx, status="skipped", reason=str(error))
+                    else:
+                        journal.record(row_idx, status=row["status"], reason=row.get("reason", ""))
+                done_dup += work
+                if reporter:
+                    reporter.update(done_dup, total_dup_work, idx + 1, total_dup_files)
+
+        if cancelled_flag:
+            unprocessed_ids = set()
+            for row_idx, row in enumerate(rows):
+                reconcile(row)
+                if row["status"] == "planned":
+                    journal.record(row_idx, status="skipped", reason="사용자 취소로 처리하지 않음")
+                    unprocessed_ids.add(id(row))
+            rolled_back_ids = set()
+            rollback_failed_ids = set()
+            if moved_rows:
+                rb_works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=1) for _, r in moved_rows]
+                total_rb_work = sum(rb_works)
+                total_rb_files = len(moved_rows)
+                if reporter:
+                    reporter.start(
+                        f"작업 취소됨 · 이미 이동한 {total_rb_files}개 파일 원위치 복구 중",
+                        total_rb_work,
+                        total_rb_files,
+                        phase="rollback",
+                        cancelable=False,
+                    )
+                done_rb = 0
+                restored_back = {}
+                for idx, ((row_idx, row), work) in enumerate(zip(reversed(moved_rows), reversed(rb_works))):
+                    restore_row(log, rows, row, row_index=row_idx, journal=journal, verified=verified)
+                    if row["status"] == "undone":
+                        journal.record(row_idx, reason="작업 취소로 원위치 복구됨")
+                        rolled_back_ids.add(id(row))
+                        restored_back[row["dst"]] = row["src"]
+                    else:
+                        rollback_failed_ids.add(id(row))
+                    done_rb += work
+                    if reporter:
+                        reporter.update(done_rb, total_rb_work, idx + 1, total_rb_files)
+                if restored_back:
+                    for row_idx, row in enumerate(rows):
+                        if row["status"] in ("trashed", "deleted") and row.get("representative") in restored_back:
+                            restored_rep = restored_back[row["representative"]]
+                            journal.record(row_idx, representative=restored_rep, dst=restored_rep)
+                remove_empty_group_dirs(rows)
+            rows[0]["transaction"] = "finished"
+            journal.commit()
+            if return_details:
+                return build_execution_result(
+                    rows,
+                    kind=kind,
+                    cancelled=True,
+                    rolled_back_ids=rolled_back_ids,
+                    rollback_failed_ids=rollback_failed_ids,
+                    unprocessed_ids=unprocessed_ids,
+                )
+            return [result_line(r) for r in rows]
+
+        journal.close()
+        finish_move(log, rows)
+        if return_details:
+            return build_execution_result(rows, kind=kind, cancelled=False)
+        return [result_line(r) for r in rows]
+    finally:
+        journal.close()
 
 
 def new_folder_rows(rows):
@@ -967,7 +1127,7 @@ def pending(row):
             and not os.path.lexists(row["src"]) and os.path.lexists(row["dst"]))
 
 
-def restore_reason(row, *, check=None, on_chunk=None):
+def restore_reason(row, *, check=None, on_chunk=None, verified=None, precomputed_sha=None):
     if check:
         check()
     if row["status"] == "trashed":
@@ -980,13 +1140,23 @@ def restore_reason(row, *, check=None, on_chunk=None):
             from organizer.files.entry_names import ensure_available
             ensure_available(dst,src,row["uid"])
             return ""
-        validate_destination(row)
-        check_directory(dst.parent)
+        validate_destination(row, verified=verified)
+        check_directory(dst.parent, verified)
         if os.path.lexists(src):
             raise OSError("원래 위치가 사용 중입니다.")
         if not os.path.lexists(dst):
             raise OSError("이동한 파일이 사라졌습니다.")
-        if not matching(dst,row,row.get("dst_uid"), on_chunk=on_chunk):
+        if precomputed_sha is not None:
+            info = dst.lstat()
+            ok = (
+                stat.S_ISREG(info.st_mode)
+                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and (not row.get("dst_uid") or file_uid(dst, info) == row.get("dst_uid"))
+                and precomputed_sha == row["sha"]
+            )
+            if not ok:
+                raise OSError("이동한 파일이 변경되었습니다.")
+        elif not matching(dst,row,row.get("dst_uid"), on_chunk=on_chunk):
             raise OSError("이동한 파일이 변경되었습니다.")
         return ""
     except InterruptedError:
@@ -995,13 +1165,21 @@ def restore_reason(row, *, check=None, on_chunk=None):
         return str(error)
 
 
-def restore_row(log,rows,row):
+def restore_row(log, rows, row, *, row_index=None, journal=None, verified=None):
+    def persist(**updates):
+        if journal is not None and row_index is not None:
+            journal.record(row_index, **updates)
+        else:
+            row.update(updates)
+            save(log, rows)
+
     if row["status"] in ("trashed","deleted"):
-        row["reason"] = restore_reason(row)
-        save(log,rows)
+        persist(reason=restore_reason(row, verified=verified))
         return
     if row.get("operation")=="rename":
         from organizer.files.entry_names import apply
+        if journal is not None:
+            journal.commit()
         try:
             apply(log,row,True)
         except (OSError,ValueError) as error:
@@ -1011,25 +1189,32 @@ def restore_row(log,rows,row):
             else:
                 raise
         return
-    reason = restore_reason(row)
+    reason = restore_reason(row, verified=verified)
     if reason:
-        row.update(status="moved",reason=reason)
-    else:
-        src, dst = Path(row["src"]), Path(row["dst"])
-        row.update(status="restoring",reason="")
-        save(log,rows)
-        try:
-            src.parent.mkdir(parents=True,exist_ok=True)
-            check_directory(src.parent)
-            reason = restore_reason(row)
+        persist(status="moved", reason=reason)
+        return
+    src, dst = Path(row["src"]), Path(row["dst"])
+    dst_info = dst.lstat()
+    dst_sig = (file_uid(dst, dst_info), dst_info.st_size, dst_info.st_mtime_ns)
+    persist(status="restoring", reason="")
+    try:
+        src.parent.mkdir(parents=True,exist_ok=True)
+        check_directory(src.parent, verified)
+        if os.path.lexists(src):
+            raise OSError("원래 위치가 사용 중입니다.")
+        if not os.path.lexists(dst):
+            raise OSError("이동한 파일이 사라졌습니다.")
+        cur_info = dst.lstat()
+        cur_sig = (file_uid(dst, cur_info), cur_info.st_size, cur_info.st_mtime_ns)
+        if cur_sig != dst_sig:
+            reason = restore_reason(row, verified=verified)
             if reason:
                 raise OSError(reason)
-            relocate(dst,src)
-            row.update(status="undone",reason="")
-        except (OSError,RuntimeError) as error:
-            reconcile(row)
-            row["reason"]=str(error)
-    save(log,rows)
+        relocate(dst,src)
+        persist(status="undone", reason="")
+    except (OSError,RuntimeError) as error:
+        reconcile(row)
+        persist(status=row["status"], reason=str(error))
 
 
 def finish_move(log,rows):
@@ -1047,6 +1232,7 @@ def finish_move(log,rows):
     remove_empty_group_dirs(rows)
     rows[0]["transaction"]="finished"
     save(log,rows)
+    wal_path(log).unlink(missing_ok=True)
 
 
 def result_line(row, undoing=False):
@@ -1077,11 +1263,13 @@ def read_history(path):
             not isinstance(r,dict) or not all(isinstance(r.get(k),str) for k in ("status","src","dst","sha"))
             for r in rows):
         raise ValueError("이력 파일의 형식을 확인할 수 없습니다.")
+    replay_wal(path, rows)
     return rows
 
 
 def recover_locked(directory):
     for path in directory.glob("*.json"):
+        has_wal = wal_path(path).is_file()
         try:
             rows=read_history(path)
         except (OSError,ValueError):
@@ -1089,6 +1277,7 @@ def recover_locked(directory):
         if rows and rows[0]["status"] in ("renaming","rename_returning"):
             from organizer.files.entry_names import recover
             recover(path,rows[0])
+            wal_path(path).unlink(missing_ok=True)
         elif rows and rows[0].get("transaction")=="moving":
             finish_move(path,rows)
         elif any(r["status"] in ("restoring","undo_reverting") for r in rows):
@@ -1096,6 +1285,11 @@ def recover_locked(directory):
                 reconcile(r)
             remove_empty_group_dirs(rows)
             save(path,rows)
+            wal_path(path).unlink(missing_ok=True)
+        elif has_wal:
+            remove_empty_group_dirs(rows)
+            save(path,rows)
+            wal_path(path).unlink(missing_ok=True)
 
 
 def recover_interrupted():
@@ -1339,6 +1533,7 @@ def undo(
     with history_lock() as directory:
         recover_locked(directory)
         rows = read_history(path)
+        verified = set()
         report = []
         non_restorable = []
         eligible = []
@@ -1352,9 +1547,9 @@ def undo(
                 continue
             if not pending(row):
                 continue
-            eligible.append(row)
+            eligible.append((i, row))
 
-        works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=2) for r in eligible]
+        works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=1) for _, r in eligible]
         total_work = sum(works)
         total_files = len(eligible)
         if reporter and total_files:
@@ -1366,120 +1561,148 @@ def undo(
         done_work = 0
         break_idx = len(eligible)
 
-        for idx, (row, work) in enumerate(zip(eligible, works)):
-            if cancelled():
-                cancelled_flag = True
-                break_idx = idx
-                break
-            if row.get("operation") != "rename" and (is_cancelled or reporter):
-                read_bytes = 0
-
-                def on_chunk(size):
-                    nonlocal read_bytes
-                    if cancelled():
-                        raise InterruptedError("되돌리기 작업을 취소했습니다.")
-                    read_bytes += size
-                    if reporter:
-                        reporter.update(
-                            done_work + min(read_bytes, max(0, work - 1)),
-                            total_work,
-                            idx,
-                            total_files,
-                        )
-
-                try:
-                    if int(row.get("size", 0)) > 1024 * 1024:
-                        restore_reason(
-                            row,
-                            check=lambda: (_ for _ in ()).throw(InterruptedError("되돌리기 작업을 취소했습니다."))
-                            if cancelled()
-                            else None,
-                            on_chunk=on_chunk,
-                        )
-                except InterruptedError:
+        use_journal = any(r.get("operation") != "rename" for _, r in eligible)
+        journal = BatchJournal(path, rows) if use_journal else None
+        try:
+            for idx, ((row_idx, row), work) in enumerate(zip(eligible, works)):
+                if cancelled():
                     cancelled_flag = True
                     break_idx = idx
                     break
-            if cancelled():
-                cancelled_flag = True
-                break_idx = idx
-                break
-            restore_row(path, rows, row)
-            attempted_rows.append(row)
-            if row["status"] == "undone" and row.get("operation", "move") != "rename":
-                restored_rows.append(row)
-            report.append(result_line(row, undoing=True))
-            done_work += work
-            if reporter:
-                reporter.update(done_work, total_work, idx + 1, total_files)
+                if row.get("operation") != "rename" and (is_cancelled or reporter):
+                    read_bytes = 0
 
-        if cancelled_flag:
-            unprocessed_rows = eligible[break_idx:]
-            unprocessed_ids = {id(r) for r in unprocessed_rows}
-            rolled_back_ids = set()
-            rollback_failed_ids = set()
-            if restored_rows:
-                rb_works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=2) for r in restored_rows]
-                total_rb_work = sum(rb_works)
-                total_rb_files = len(restored_rows)
-                if reporter:
-                    reporter.start(
-                        f"되돌리기 취소됨 · 복원한 {total_rb_files}개 파일 원래 폴더로 되돌리는 중",
-                        total_rb_work,
-                        total_rb_files,
-                        phase="rollback",
-                        cancelable=False,
-                    )
-                done_rb = 0
-                for idx, (row, work) in enumerate(zip(reversed(restored_rows), reversed(rb_works))):
-                    src, dst = Path(row["src"]), Path(row["dst"])
+                    def on_chunk(size):
+                        nonlocal read_bytes
+                        if cancelled():
+                            raise InterruptedError("되돌리기 작업을 취소했습니다.")
+                        read_bytes += size
+                        if reporter:
+                            reporter.update(
+                                done_work + min(read_bytes, max(0, work - 1)),
+                                total_work,
+                                idx,
+                                total_files,
+                            )
+
                     try:
-                        dst.parent.mkdir(parents=True, exist_ok=True)
-                        new_dir_id = file_identity(dst.parent)
-                        if row.get("destination_id"):
-                            row["destination_id"] = new_dir_id
-                        if row.get("created_dir"):
-                            row["created_dir"] = new_dir_id
-                        if os.path.lexists(dst):
-                            raise OSError("원래 폴더 위치가 사용 중입니다.")
-                        if not os.path.lexists(src) or not matching(src, row):
-                            raise OSError("복원된 파일이 변경되었습니다.")
-                        row.update(status="undo_reverting", reason="")
-                        save(path, rows)
-                        relocate(src, dst)
-                        row.update(status="moved", dst_uid=file_uid(dst, dst.lstat()), reason="")
-                        rolled_back_ids.add(id(row))
-                    except (OSError, RuntimeError) as error:
-                        if row["status"] == "undo_reverting":
-                            reconcile(row)
-                        if row["status"] == "moved":
-                            rolled_back_ids.add(id(row))
-                        else:
-                            row["reason"] = f"취소 복구 실패 · {error}"
-                            rollback_failed_ids.add(id(row))
-                    save(path, rows)
-                    done_rb += work
+                        if int(row.get("size", 0)) > 1024 * 1024:
+                            restore_reason(
+                                row,
+                                check=lambda: (_ for _ in ()).throw(InterruptedError("되돌리기 작업을 취소했습니다."))
+                                if cancelled()
+                                else None,
+                                on_chunk=on_chunk,
+                                verified=verified,
+                            )
+                    except InterruptedError:
+                        cancelled_flag = True
+                        break_idx = idx
+                        break
+                if cancelled():
+                    cancelled_flag = True
+                    break_idx = idx
+                    break
+                restore_row(path, rows, row, row_index=row_idx, journal=journal, verified=verified)
+                attempted_rows.append(row)
+                if row["status"] == "undone" and row.get("operation", "move") != "rename":
+                    restored_rows.append((row_idx, row))
+                report.append(result_line(row, undoing=True))
+                done_work += work
+                if reporter:
+                    reporter.update(done_work, total_work, idx + 1, total_files)
+
+            if cancelled_flag:
+                unprocessed_rows = [r for _, r in eligible[break_idx:]]
+                unprocessed_ids = {id(r) for r in unprocessed_rows}
+                rolled_back_ids = set()
+                rollback_failed_ids = set()
+                if restored_rows:
+                    rb_works = [item_work(int(r.get("size", 0)), hash_reads=1, io_ops=1) for _, r in restored_rows]
+                    total_rb_work = sum(rb_works)
+                    total_rb_files = len(restored_rows)
                     if reporter:
-                        reporter.update(done_rb, total_rb_work, idx + 1, total_rb_files)
+                        reporter.start(
+                            f"되돌리기 취소됨 · 복원한 {total_rb_files}개 파일 원래 폴더로 되돌리는 중",
+                            total_rb_work,
+                            total_rb_files,
+                            phase="rollback",
+                            cancelable=False,
+                        )
+                    done_rb = 0
+                    for idx, ((row_idx, row), work) in enumerate(zip(reversed(restored_rows), reversed(rb_works))):
+                        src, dst = Path(row["src"]), Path(row["dst"])
+                        try:
+                            dst.parent.mkdir(parents=True, exist_ok=True)
+                            new_dir_id = file_identity(dst.parent, verified)
+                            pre_updates = {"status": "undo_reverting", "reason": ""}
+                            if row.get("destination_id"):
+                                pre_updates["destination_id"] = new_dir_id
+                            if row.get("created_dir"):
+                                pre_updates["created_dir"] = new_dir_id
+                            if os.path.lexists(dst):
+                                raise OSError("원래 폴더 위치가 사용 중입니다.")
+                            if not os.path.lexists(src) or not matching(src, row):
+                                raise OSError("복원된 파일이 변경되었습니다.")
+                            if journal is not None:
+                                journal.record(row_idx, **pre_updates)
+                            else:
+                                row.update(pre_updates)
+                                save(path, rows)
+                            relocate(src, dst)
+                            dst_uid = file_uid(dst, dst.lstat())
+                            if journal is not None:
+                                journal.record(row_idx, status="moved", dst_uid=dst_uid, reason="")
+                            else:
+                                row.update(status="moved", dst_uid=dst_uid, reason="")
+                                save(path, rows)
+                            rolled_back_ids.add(id(row))
+                        except (OSError, RuntimeError) as error:
+                            if row["status"] == "undo_reverting":
+                                reconcile(row)
+                            if row["status"] == "moved":
+                                if journal is not None:
+                                    journal.record(row_idx, status="moved", reason=row.get("reason", ""))
+                                else:
+                                    save(path, rows)
+                                rolled_back_ids.add(id(row))
+                            else:
+                                reason_txt = f"취소 복구 실패 · {error}"
+                                if journal is not None:
+                                    journal.record(row_idx, status=row["status"], reason=reason_txt)
+                                else:
+                                    row["reason"] = reason_txt
+                                    save(path, rows)
+                                rollback_failed_ids.add(id(row))
+                        done_rb += work
+                        if reporter:
+                            reporter.update(done_rb, total_rb_work, idx + 1, total_rb_files)
+                remove_empty_group_dirs(rows)
+                if journal is not None:
+                    journal.commit()
+                if return_details:
+                    return build_execution_result(
+                        attempted_rows + non_restorable + unprocessed_rows,
+                        kind="undo",
+                        cancelled=True,
+                        blocked_rows=blocked_rows,
+                        rolled_back_ids=rolled_back_ids,
+                        rollback_failed_ids=rollback_failed_ids,
+                        unprocessed_ids=unprocessed_ids,
+                    )
+                return [result_line(r, undoing=True) for r in attempted_rows + non_restorable]
+
             remove_empty_group_dirs(rows)
+            if journal is not None:
+                journal.commit()
             if return_details:
                 return build_execution_result(
-                    attempted_rows + non_restorable + unprocessed_rows,
+                    attempted_rows + non_restorable,
                     kind="undo",
-                    cancelled=True,
+                    cancelled=False,
                     blocked_rows=blocked_rows,
-                    rolled_back_ids=rolled_back_ids,
-                    rollback_failed_ids=rollback_failed_ids,
-                    unprocessed_ids=unprocessed_ids,
                 )
-            return [result_line(r, undoing=True) for r in attempted_rows + non_restorable]
-
-        remove_empty_group_dirs(rows)
-        if return_details:
-            return build_execution_result(
-                attempted_rows + non_restorable,
-                kind="undo",
-                cancelled=False,
-                blocked_rows=blocked_rows,
-            )
-        return report
+            return report
+        finally:
+            if journal is not None:
+                journal.close()
