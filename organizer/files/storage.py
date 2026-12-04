@@ -801,6 +801,8 @@ def execute_moves(
                 if cancelled():
                     cancelled_flag = True
                     break
+                row["representative"] = str(rep_path)
+                row["dst"] = str(rep_path)
                 row["status"] = "deleting"
                 save(log,rows)
                 if item.mode == "trash":
@@ -844,17 +846,25 @@ def execute_moves(
                     cancelable=False,
                 )
             done_rb = 0
+            restored_back = {}
             for idx, (row, work) in enumerate(zip(reversed(moved_rows), reversed(rb_works))):
                 restore_row(log, rows, row)
                 if row["status"] == "undone":
                     row["reason"] = "작업 취소로 원위치 복구됨"
                     rolled_back_ids.add(id(row))
+                    restored_back[row["dst"]] = row["src"]
                 else:
                     rollback_failed_ids.add(id(row))
                 save(log, rows)
                 done_rb += work
                 if reporter:
                     reporter.update(done_rb, total_rb_work, idx + 1, total_rb_files)
+            if restored_back:
+                for row in rows:
+                    if row["status"] in ("trashed", "deleted") and row.get("representative") in restored_back:
+                        restored_rep = restored_back[row["representative"]]
+                        row["representative"] = restored_rep
+                        row["dst"] = restored_rep
             remove_empty_group_dirs(rows)
         rows[0]["transaction"] = "finished"
         save(log, rows)
@@ -930,10 +940,27 @@ def reconcile(row):
         except OSError:
             pass
         row.update(status="moved",reason="복원 중단 · 재시도 가능")
+    elif row["status"]=="undo_reverting":
+        try:
+            if os.path.lexists(dst) and not os.path.lexists(src) and matching(dst,row):
+                row.update(status="moved",dst_uid=file_uid(dst,dst.lstat()),reason="")
+                return
+            if os.path.lexists(dst) and matching(dst,row):
+                row.update(status="moved",dst_uid=file_uid(dst,dst.lstat()),reason="되돌리기 취소 중단 · 두 경로를 확인하세요.")
+                return
+        except OSError:
+            pass
+        try:
+            if not os.path.lexists(dst) and os.path.lexists(src) and matching(src,row):
+                row.update(status="undone",reason="")
+                return
+        except OSError:
+            pass
+        row.update(status="moved",reason="되돌리기 취소 중단 · 현재 파일 확인 필요")
 
 
 def pending(row):
-    if row["status"] in ("moved","restoring"):
+    if row["status"] in ("moved","restoring","undo_reverting"):
         return True
     # Older versions persisted 'planned' just before moving a file.
     return (row["status"]=="planned" and row.get("destination_mode") not in ("trash","delete")
@@ -1064,7 +1091,7 @@ def recover_locked(directory):
             recover(path,rows[0])
         elif rows and rows[0].get("transaction")=="moving":
             finish_move(path,rows)
-        elif any(r["status"]=="restoring" for r in rows):
+        elif any(r["status"] in ("restoring","undo_reverting") for r in rows):
             for r in rows:
                 reconcile(r)
             remove_empty_group_dirs(rows)
@@ -1417,12 +1444,19 @@ def undo(
                             raise OSError("원래 폴더 위치가 사용 중입니다.")
                         if not os.path.lexists(src) or not matching(src, row):
                             raise OSError("복원된 파일이 변경되었습니다.")
+                        row.update(status="undo_reverting", reason="")
+                        save(path, rows)
                         relocate(src, dst)
                         row.update(status="moved", dst_uid=file_uid(dst, dst.lstat()), reason="")
                         rolled_back_ids.add(id(row))
                     except (OSError, RuntimeError) as error:
-                        row["reason"] = f"취소 복구 실패 · {error}"
-                        rollback_failed_ids.add(id(row))
+                        if row["status"] == "undo_reverting":
+                            reconcile(row)
+                        if row["status"] == "moved":
+                            rolled_back_ids.add(id(row))
+                        else:
+                            row["reason"] = f"취소 복구 실패 · {error}"
+                            rollback_failed_ids.add(id(row))
                     save(path, rows)
                     done_rb += work
                     if reporter:

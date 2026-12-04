@@ -44,10 +44,36 @@ class Desktop:
         self._study:Study|None=None
         self.status=status
         self.cancel=Event()
+        self._cancel_lock=Lock()
+        self._cancelled_tasks:set[str]=set()
+        self._cancelled_tokens:set[str]=set()
         self.plan=None
         self.generation=""
         self.name_edit=None
         self.folder_ids={}
+
+    def request_cancel(self,task_id:str=""):
+        with self._cancel_lock:
+            self.cancel.set()
+            if task_id:
+                if len(self._cancelled_tasks)>=64:
+                    self._cancelled_tasks.clear()
+                self._cancelled_tasks.add(task_id)
+            if self.plan is not None:
+                token=self.plan[0]
+                plan_task_id=self.plan[3] if len(self.plan)>3 else ""
+                if not task_id or task_id==plan_task_id:
+                    if len(self._cancelled_tokens)>=64:
+                        self._cancelled_tokens.clear()
+                    self._cancelled_tokens.add(token)
+
+    def is_task_cancelled(self,task_id:str="",token:str="") -> bool:
+        with self._cancel_lock:
+            if token and token in self._cancelled_tokens:
+                return True
+            if task_id and task_id in self._cancelled_tasks:
+                return True
+            return False
 
     @property
     def study(self) -> Study:
@@ -257,10 +283,13 @@ class Desktop:
 
     def preview(self,args) -> MovePreview:
         kind=args.get("kind","organize");token=uuid4().hex
-        self.plan=None
+        task_id=str(args.get("taskId") or "")
+        with self._cancel_lock:
+            self.plan=None
         cancel_msg="되돌리기 작업을 취소했습니다." if kind=="undo" else "작업을 취소했습니다."
         def check():
-            if self.cancel.is_set():raise InterruptedError(cancel_msg)
+            if self.cancel.is_set() or self.is_task_cancelled(task_id=task_id):
+                raise InterruptedError(cancel_msg)
         check()
         reporter=TaskProgress(self.status,phase="check",cancelable=True)
         if kind=="undo":
@@ -331,13 +360,26 @@ class Desktop:
             plan=storage.confirm_plan(plan,check=check,progress=reporter.update)
             rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip,
                           action=p.mode if p.mode in ("trash","delete") else "move") for p in plan]
-        check()
-        self.plan=(token,kind,plan)
+        with self._cancel_lock:
+            if self.cancel.is_set() or (task_id and task_id in self._cancelled_tasks):
+                raise InterruptedError(cancel_msg)
+            self.plan=(token,kind,plan,task_id)
         return MovePreview(token=token,rows=rows)
 
     def execute(self,args):
-        if not self.plan or self.plan[0]!=args.get("token"):raise ValueError("미리보기를 다시 여세요.")
-        _,kind,plan=self.plan;self.plan=None
+        token=args.get("token")
+        task_id=str(args.get("taskId") or "")
+        with self._cancel_lock:
+            if (token and str(token) in self._cancelled_tokens) or (task_id and task_id in self._cancelled_tasks):
+                if self.plan and self.plan[0]==token:
+                    self.plan=None
+                raise InterruptedError("작업을 취소했습니다.")
+            if not self.plan or self.plan[0]!=token:
+                raise ValueError("미리보기를 다시 여세요.")
+            _,kind,plan,plan_task_id=self.plan
+            self.plan=None
+            if plan_task_id and plan_task_id in self._cancelled_tasks:
+                raise InterruptedError("되돌리기 작업을 취소했습니다." if kind=="undo" else "작업을 취소했습니다.")
         detailed=args.get("detailed") is True
         reporter=TaskProgress(self.status,phase="execute",cancelable=True)
         if kind=="undo":
@@ -457,19 +499,29 @@ def main():
         last_search=Event()
         for line in sys.stdin:
             request=json.loads(line)
-            if request["action"]=="cancel":desk.cancel.set()
+            if request["action"]=="cancel":desk.request_cancel(str(request.get("taskId") or ""))
             elif request["action"] in ("search","cancelSearch"):
                 last_search.set()
                 if request["action"]=="search":
                     last_search=Event()
                     searches.put((request,last_search))
             else:pending.put(request)
-        last_search.set();searches.put(None);desk.cancel.set();pending.put(None)
+        last_search.set();searches.put(None);desk.request_cancel();pending.put(None)
     Thread(target=receive,daemon=True).start()
     while (req:=pending.get()) is not None:
         try:
-            if req["action"] in ("scan","search","preview","execute"):desk.cancel.clear()
-            value=desk.run(req["action"],req.get("args",{}))
+            args=req.get("args",{})
+            if req["action"]=="execute":
+                if desk.is_task_cancelled(task_id=str(args.get("taskId") or ""),token=str(args.get("token") or "")):
+                    raise InterruptedError("작업을 취소했습니다.")
+                desk.cancel.clear()
+            elif req["action"]=="preview":
+                if desk.is_task_cancelled(task_id=str(args.get("taskId") or "")):
+                    raise InterruptedError("되돌리기 작업을 취소했습니다." if args.get("kind")=="undo" else "작업을 취소했습니다.")
+                desk.cancel.clear()
+            elif req["action"] in ("scan","search"):
+                desk.cancel.clear()
+            value=desk.run(req["action"],args)
             emit(dict(id=req["id"],ok=True,value=value))
         except Exception as exc:
             code="cancelled" if isinstance(exc,InterruptedError) else "courseConflict" if isinstance(exc,feedback.CourseConflict) else "error"

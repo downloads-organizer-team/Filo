@@ -179,7 +179,7 @@ ipcMain.handle("desktop",async(event,action,args={})=>{
     return reply;
   } finally {if (writes) mutating=false;}
 });
-ipcMain.on("cancel",event=>{if(isLocal(event) && child) child.stdin.write('{"action":"cancel"}\n');});
+ipcMain.on("cancel",(event,taskId="")=>{if(isLocal(event) && child) child.stdin.write(JSON.stringify({action:"cancel",taskId:typeof taskId==="string"?taskId:""})+"\n");});
 ipcMain.on("cancel-search",event=>{
   if(!isLocal(event))return;
   searchRevision++;searchRows.clear();

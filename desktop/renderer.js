@@ -6,7 +6,7 @@ const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?"
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
-let selected=new Set(),busy=false,activeTask=null,taskTimer=null,renderId=0,toastTimer,dialogAction=null;
+let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
@@ -67,7 +67,8 @@ function status(message, scanning=false){
 }
 function beginTask(mode, initialLabel, phase=mode==="scan"?"scan":"check"){
   clearInterval(taskTimer);
-  activeTask={mode,phase,cancelable:true,cancelling:false,started:performance.now(),etaSeconds:null,etaUpdatedAt:performance.now(),percent:null};
+  const taskId="t"+(++taskSeq)+"-"+Date.now().toString(36);
+  activeTask={taskId,mode,phase,cancelable:true,cancelling:false,started:performance.now(),etaSeconds:null,etaUpdatedAt:performance.now(),percent:null};
   $("#status").classList.remove("status-rollback");
   status(initialLabel,true);
   const cancelBtn=$('#status [data-action="cancel"]');
@@ -75,6 +76,7 @@ function beginTask(mode, initialLabel, phase=mode==="scan"?"scan":"check"){
   cancelBtn.textContent=mode==="scan"?"분석 취소":"작업 취소하기";
   renderTaskTime();
   taskTimer=setInterval(renderTaskTime,1000);
+  return activeTask;
 }
 function updateTaskProgress(event){
   if(!activeTask||!event)return;
@@ -132,7 +134,7 @@ function requestCancel(){
       ?"작업 취소 중…"
       :(activeTask.mode==="undo"?"되돌리기 취소 요청됨 · 확인 중…":"작업 취소 요청됨 · 원위치 복구 준비 중…");
   }
-  window.desktop.cancel();
+  window.desktop.cancel(activeTask?.taskId||"");
 }
 function endTask(message=""){
   clearInterval(taskTimer);
@@ -761,7 +763,7 @@ async function historyDialog(){
 async function historyDetail(batch){
   const version=++searchVersion, records=await call("historyDetail",{batch});
   if(version!==searchVersion)return;
-  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인",trashed:"휴지통으로 이동됨",deleted:"영구 삭제됨"};
+  const states={moved:"이동됨",undone:"복원됨",skipped:"건너뜀",failed:"실패",planned:"이동 미확인",trashed:"휴지통으로 이동됨",deleted:"영구 삭제됨",undo_reverting:"되돌리기 취소 복구 중"};
   const body=records.map(r=>'<div class="move-row"><b>'+esc(r.operation==="rename"&&r.status==="moved"?"이름 변경됨":states[r.status]||r.status)+'</b>'+
     infoRows([["원래 경로",r.source],["대상 경로",r.target],["기록 당시 원본",r.recordedSource],["기록 당시 목적지",r.recordedTarget],["사유",r.reason]])+'</div>').join("");
   showDialog("정리 기록 상세","",body,btn("history","이력 목록")+
@@ -834,14 +836,19 @@ function showExecutionResultDialog(report){
         ?"복원 중이던 "+fmt(s.rolledBack)+"개 파일을 다시 정리 폴더로 되돌렸습니다."+(s.notAttempted>0?" 나머지 "+fmt(s.notAttempted)+"개는 그대로 두었습니다.":"")
         :"변경된 파일 없이 되돌리기를 취소했습니다.";
     }else{
-      bannerKind="cancelled";bannerIcon="arrow-counter-clockwise";
-      bannerTitle=s.rolledBack>0?"작업 취소됨 · 원위치 복구 완료":"작업 취소됨";
+      const hasIrreversible=(s.trashed||0)>0||(s.deleted||0)>0;
+      bannerKind=(!s.rolledBack&&hasIrreversible)?"warning":"cancelled";
+      bannerIcon=(!s.rolledBack&&hasIrreversible)?"warning-circle":"arrow-counter-clockwise";
+      if(s.rolledBack>0&&hasIrreversible)bannerTitle="작업 취소됨 · 이동 파일 복구 완료";
+      else if(s.rolledBack>0)bannerTitle="작업 취소됨 · 원위치 복구 완료";
+      else if(hasIrreversible)bannerTitle="작업 취소됨 · 일부 사본 정리됨";
+      else bannerTitle="작업 취소됨";
       const subParts=[];
       if(s.rolledBack>0)subParts.push("이미 이동한 "+fmt(s.rolledBack)+"개 파일을 원래 위치로 되돌렸습니다.");
-      else subParts.push("이동된 파일 없이 작업을 취소했습니다.");
-      if(s.notAttempted>0)subParts.push("나머지 "+fmt(s.notAttempted)+"개는 이동하지 않았습니다.");
-      if(s.trashed>0)subParts.push("이미 휴지통으로 옮긴 "+fmt(s.trashed)+"개는 Windows 휴지통에서 복원할 수 있습니다.");
+      else if(!hasIrreversible)subParts.push("변경된 파일 없이 작업을 취소했습니다.");
+      if(s.trashed>0)subParts.push("이미 휴지통으로 이동한 "+fmt(s.trashed)+"개는 Windows 휴지통에서 복원할 수 있습니다.");
       if(s.deleted>0)subParts.push("이미 영구 삭제된 "+fmt(s.deleted)+"개는 복원할 수 없습니다.");
+      if(s.notAttempted>0)subParts.push("나머지 "+fmt(s.notAttempted)+"개는 처리하지 않았습니다.");
       bannerSub=subParts.join(" ");
     }
   }else if(issues.length>0){
@@ -928,10 +935,30 @@ function showExecutionResultDialog(report){
     };
   }
 }
-async function executePlan(token, mode="move"){
-  close();setBusy(true);beginTask(mode,mode==="undo"?"파일 원위치 복원 중":"파일 이동 중","execute");
+async function executePlan(token, mode="move", existingTask=null){
+  close();setBusy(true);
+  let task=existingTask;
+  if(task?.cancelling){
+    endTask();setBusy(false);
+    toast(mode==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다.");
+    return;
+  }
+  if(task){
+    task.phase="execute";
+    task.percent=null;
+    task.etaSeconds=null;
+    task.etaUpdatedAt=performance.now();
+    $("#status-label").textContent=mode==="undo"?"파일 원위치 복원 중":"파일 이동 중";
+    renderTaskTime();
+  }else{
+    task=beginTask(mode,mode==="undo"?"파일 원위치 복원 중":"파일 이동 중","execute");
+  }
   let report;
-  try{report=await call("execute",{token,detailed:true});}
+  try{report=await call("execute",{token,detailed:true,taskId:task.taskId});}
+  catch(e){
+    if(e.code==="cancelled"){toast(e.message||(mode==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다."));return;}
+    throw e;
+  }
   finally{endTask();setBusy(false);}
   const diskChanged=!report||Array.isArray(report)||!report.cancelled||((report.summary?.moved||0)+(report.summary?.trashed||0)+(report.summary?.deleted||0)+(report.summary?.rollbackFailed||0))>0;
   if(data&&diskChanged)await scan(options,false);
@@ -940,19 +967,8 @@ async function executePlan(token, mode="move"){
   }
   showExecutionResultDialog(report);
 }
-async function preview(kind,args={}){
-  if(busy)return;
-  const targetFiles=kind==="organize"?moveCandidates().map(f=>f.id):kind==="manual"?editableIds():[];
+function showPreviewDialog(kind, result, args={}){
   const mode=kind==="undo"?"undo":"move";
-  let result;
-  setBusy(true);beginTask(mode,kind==="undo"?"되돌릴 파일과 경로 확인 중":"파일과 경로 확인 중","check");
-  try{result=await call("preview",{kind,files:targetFiles,...args});}
-  catch(e){
-    if(e.code==="cancelled"){toast(e.message||(kind==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다."));return;}
-    throw e;
-  }
-  finally{endTask();setBusy(false);}
-  if(!result)return;
   const rows=result.rows,active=rows.filter(r=>!r.skip);
   const moveRows=rows.filter(r=>(r.action||"move")==="move");
   const trashRows=rows.filter(r=>r.action==="trash");
@@ -988,6 +1004,22 @@ async function preview(kind,args={}){
       if(destination)await preview(kind,{...args,destination});
     }catch(e){errorDialog(e);}
   };
+}
+async function preview(kind,args={}){
+  if(busy)return;
+  const targetFiles=kind==="organize"?moveCandidates().map(f=>f.id):kind==="manual"?editableIds():[];
+  const mode=kind==="undo"?"undo":"move";
+  let result;
+  setBusy(true);const task=beginTask(mode,kind==="undo"?"되돌릴 파일과 경로 확인 중":"파일과 경로 확인 중","check");
+  try{result=await call("preview",{kind,files:targetFiles,taskId:task.taskId,...args});}
+  catch(e){
+    if(e.code==="cancelled"){toast(e.message||(kind==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다."));return;}
+    throw e;
+  }
+  finally{endTask();setBusy(false);}
+  if(task.cancelling){toast(kind==="undo"?"되돌리기 작업을 취소했습니다.":"작업을 취소했습니다.");return;}
+  if(!result)return;
+  showPreviewDialog(kind,result,args);
 }
 async function matrix(version){
   const n=data.files.length;mxRow=Math.min(mxRow,Math.max(0,Math.ceil(n/10)-1));mxCol=Math.min(mxCol,Math.max(0,Math.ceil(n/10)-1));
@@ -1030,20 +1062,29 @@ async function action(key){
     case "all":return setScope("all");
     case "moveSelected":{
       if(busy||$("#move-selected").disabled)return;
-      setBusy(true);beginTask("move","선택한 파일과 이동 경로 확인 중","check");
+      setBusy(true);const task=beginTask("move","선택한 파일과 이동 경로 확인 중","check");
       let result;
       try{
-        result=await call("preview",{kind:"organize",files:moveCandidates().map(f=>f.id),destinationMode:options.folderMode});
+        result=await call("preview",{kind:"organize",files:moveCandidates().map(f=>f.id),destinationMode:options.folderMode,taskId:task.taskId});
       }catch(e){
         endTask();setBusy(false);
         if(e.code==="cancelled"){toast(e.message||"작업을 취소했습니다.");return;}
         throw e;
       }
-      if(!result?.rows.some(row=>!row.skip)){
+      if(task.cancelling){
+        endTask();setBusy(false);
+        toast("작업을 취소했습니다.");return;
+      }
+      const activeRows=(result?.rows||[]).filter(row=>!row.skip);
+      if(!activeRows.length){
         endTask();setBusy(false);
         toast("이동할 파일이 없습니다. 미리보기에서 경로를 확인하세요.");return;
       }
-      await executePlan(result.token,"move");
+      if(activeRows.some(row=>row.action==="trash"||row.action==="delete")){
+        endTask();setBusy(false);
+        showPreviewDialog("organize",result,{destinationMode:options.folderMode});return;
+      }
+      await executePlan(result.token,"move",task);
       return;
     }
     case "organize":return preview("organize",{destinationMode:options.folderMode});
