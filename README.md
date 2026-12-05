@@ -58,3 +58,7 @@ npx.cmd --yes electron@45.3.3 ./desktop
 ```
 
 전체 테스트는 `python -B -X utf8 -m unittest discover`로 실행합니다. [개발 및 설치 파일 빌드](CONTRIBUTING.md) · [사용 가이드](docs/usage.md)
+
+## 라이선스
+
+Filo는 [MIT License](LICENSE)로 배포됩니다. 함께 포함된 외부 구성 요소 및 런타임 라이선스는 [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)에서 확인할 수 있습니다.
