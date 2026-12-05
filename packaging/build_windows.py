@@ -39,6 +39,7 @@ def stage_application(stage):
         module = path.parts[0] == "organizer" and path.parts[:2] != ("organizer", "legacy") and path.suffix == ".py"
         asset = path.parts[0] in {"desktop", "vendor"} or name in {
             "organizer/analysis/terms.json", "demo.zip", "icons/brand.png",
+            "LICENSE", "THIRD_PARTY_LICENSES.md",
         }
         if module or asset:
             target = stage / path
