@@ -44,10 +44,10 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/filo-stack-dark.png">
-  <img src="docs/filo-stack.png" alt="Electron 화면에서 Python 서비스에 요청하면 Everything SDK가 파일명을 검색하고, 정리 엔진은 SQLite에 저장한 사용자 분류를 반영해 묶음을 추천합니다.">
+  <img src="docs/filo-stack.png" alt="오프라인 CSP가 적용된 Electron 화면이 JSON 표준 입출력으로 Python 데스크톱 서비스에 요청하면, Everything 1.5 SDK가 NTFS 색인으로 파일명을 검색하고 정리 엔진이 URL·시간 세션·pypdf와 SQLite 피드백을 반영해 묶음을 추천하며, 중복·이동 계층이 병렬 SHA-256과 WAL·JSON 이력으로 안전하게 이동·복원합니다.">
 </picture>
 
-검색과 정리는 Windows PC에서 실행됩니다. Everything은 파일명 색인을 조회하고, Python 정리 엔진은 선택한 위치의 파일명·저장 시각·Windows `Zone.Identifier` 다운로드 출처를 비교합니다. [검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [구조도 제작 도구](https://github.com/caru-ini/stack-diagram)
+검색과 정리는 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(CSP `connect-src 'none'`). Everything 1.5 SDK가 NTFS 파일명 색인을 조회하고, Python 정리 엔진이 선택한 위치의 파일명·연속 회차·저장 시각·Windows `Zone.Identifier` 출처와 SQLite 분류 피드백을 비교하며, 병렬 SHA-256 중복 정리와 Append-only WAL(`.wal`)·JSON 이력으로 중도 취소 롤백과 되돌리기를 보장합니다. [검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [구조도 제작 도구](https://github.com/caru-ini/stack-diagram)
 
 ## 소스에서 실행
 
