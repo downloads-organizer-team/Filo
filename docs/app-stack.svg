@@ -48,7 +48,7 @@
 <text y="44" text-anchor="middle" font-size="16" font-weight="680" fill="#16273a">이동 계획·실행</text><text y="62" text-anchor="middle" font-family="Consolas,monospace" font-size="12" fill="#45596e">storage.py</text></g>
 <g transform="translate(779 370)"><rect x="-24" y="-24" width="48" height="48" rx="9" fill="white" stroke="#bdcddd"/>
 <path d="M-12 -7h9l3 3h12v13h-24z" fill="none" stroke="#335878" stroke-width="2"/>
-<text y="44" text-anchor="middle" font-size="16" font-weight="680" fill="#16273a">파일과 복원 이력</text><text y="62" text-anchor="middle" font-family="Consolas,monospace" font-size="12" fill="#45596e">History/*.json</text></g>
+<text y="44" text-anchor="middle" font-size="16" font-weight="680" fill="#16273a">파일과 복원 이력</text><text y="62" text-anchor="middle" font-family="Consolas,monospace" font-size="12" fill="#45596e">History/*.json · .wal</text></g>
 <metadata>MIT License
 
 Copyright (c) 2026 caru-ini
