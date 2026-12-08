@@ -22,7 +22,14 @@ TASK_GENERIC=COMMON_PREFIXES|GENERIC|DOCUMENT_TYPES|{"여행","travel","trip","v
     "무제","제목없음","제목","없음","붙임","별첨","양식","제출","작성자","사본","강의자료","작성","제출자"}
 ALIASES = {"춘계축제":"봄축제","봄축전":"봄축제","dataanalytics":"데이터분석","springfestival":"봄축제","와이어샤크":"wireshark","packet":"패킷","network":"네트워크","networking":"네트워크","nutrition":"영양학","protein":"단백질","carbohydrate":"탄수화물"}
 VERSION = re.compile(r"\(\s*\d+\s*\)|진짜\s*최종(?:본)?\d*|최종(?:본)?\d*|수정(?:본)?\d*|(?<![a-z])(?:final|copy|version|ver|rev|v)\s*\d*(?![a-z])",re.I)
-KAKAO_AUTO_PREFIX = re.compile(r"^kakaotalk[_ -](?:19|20)\d{6}[_ -]\d{6,9}(?:[_ -]\d{1,3})?(?=$|[_ -])", re.I)
+KAKAO_AUTO_PREFIX = re.compile(r"^kakaotalk[_ -](?:19|20)\d{6}[_ -]?\d{5,9}(?:[_ -]\d{1,3})?(?=$|[_ -])", re.I)
+PHOTO_EXTS = {"jpg", "jpeg", "png", "heic", "heif"}
+
+def is_kakao_photo(file):
+    return file.ext in PHOTO_EXTS and bool(KAKAO_AUTO_PREFIX.match(file.path.stem))
+
+def is_opaque_kakao_photo(file):
+    return is_kakao_photo(file) and not file.tokens
 TASK_SEPARATOR = re.compile(r"\s*_+\s*|\s+[-–—]\s+")
 PREFIX = re.compile(r"^\s*(\d{1,3}(?:[-.]\d{1,2})?)(?=[\s_.-]|$)")
 SERIES = re.compile(r"(?:(\d{1,3})\s*(주차|회차|강(?!의)|장(?![가-힣]))|(챕터)[ _.-]*(\d{1,3})|(?<![a-z0-9])(week|wk|w|lecture|lec|chapter|chap|ch|practice|episode|ep)[ _.-]*(\d{1,3}))(?!\d)")

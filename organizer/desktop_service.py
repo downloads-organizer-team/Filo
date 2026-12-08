@@ -143,8 +143,11 @@ class Desktop:
                 except (OSError,ValueError):
                     continue  # A destination can disappear during the scan.
         self.generation=uuid4().hex
+        from organizer.analysis.features import is_kakao_photo
         files=[FileRow(id=f.index,name=f.name,path=str(f.path),ext=f.ext,group=f.group.gid if f.group else None,
-                    state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note) for f in study.files]
+                    state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note,
+                    sourceKind="kakaotalk" if is_kakao_photo(f) else None)
+               for f in study.files]
         groups=[GroupRow(id=g.gid,title=g.title,note=g.title_note,reason=group_reason(g),
                          folderEvidence=g.destination_reason.split(" · ") if g.destination_reason else [],
                          confidence=g.confidence,count=len(g.members),kind=g.title_kind)

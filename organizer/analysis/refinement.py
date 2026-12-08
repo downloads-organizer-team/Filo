@@ -1,5 +1,6 @@
 import os
 from organizer.analysis.candidates import cohesion
+from organizer.analysis.features import is_opaque_kakao_photo
 from organizer.analysis.confidence import rank
 from organizer.analysis.matrix import update
 from organizer.analysis.profiles import profile_for
@@ -76,7 +77,7 @@ def absorb_companions(study, rules):
         return
 
     for f in study.files:
-        if (f.group is not None or f.hold_reason or study.opaque_formats[f.index]
+        if (f.group is not None or f.hold_reason or study.opaque_formats[f.index] or is_opaque_kakao_photo(f)
                 or f.index in (rules.fixed | rules.hold | study.bulk_noise)):
             continue
         ts = study.download_times[f.index] or f.modified or f.created

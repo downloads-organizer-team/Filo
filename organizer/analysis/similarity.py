@@ -3,7 +3,7 @@ from math import log, sqrt
 import os
 from datetime import datetime
 from urllib.parse import urlsplit
-from organizer.analysis.features import LEXICON, ALIASES, TASK_GENERIC, TASK_SEPARATOR, VERSION, clean, tokenize, task_name, task_prefixes, numbered_series
+from organizer.analysis.features import LEXICON, ALIASES, TASK_GENERIC, TASK_SEPARATOR, VERSION, clean, tokenize, task_name, task_prefixes, numbered_series, is_opaque_kakao_photo
 from organizer.analysis.profiles import profile_for
 from organizer.analysis.url_origin import GENERIC_LANDING_PATHS, UrlIndex, parse_url_origin
 from organizer.models import Vector
@@ -239,7 +239,7 @@ def _compute_sessions(study):
 
     by_bucket = defaultdict(list)
     for f in study.files:
-        if f.hold_reason or f.index in study.bulk_noise:
+        if f.hold_reason or f.index in study.bulk_noise or is_opaque_kakao_photo(f):
             continue
         ts = study.download_times[f.index] or f.modified or f.created
         if not ts:

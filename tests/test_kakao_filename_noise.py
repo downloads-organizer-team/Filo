@@ -8,12 +8,14 @@ from unittest.mock import patch
 
 from organizer.analysis import engine
 from organizer.analysis.features import filename, task_name
+from organizer.desktop_service import Desktop
 from organizer.files import storage
 
 
 class KakaoFilenameNoiseTests(TestCase):
     def test_generated_prefix_does_not_supply_topic_year_or_sequence(self):
         for name in ("KakaoTalk_20260327_160902169.jpg",
+                     "KakaoTalk_2026111111111.jpg",
                      "KakaoTalk_20260518_105023927_03.jpg",
                      "KakaoTalk_20261103_142938809 - 복사본.png"):
             f = SimpleNamespace(path=Path(name), number=None)
@@ -47,3 +49,33 @@ class KakaoFilenameNoiseTests(TestCase):
             self.assertEqual(len(study.groups), 0)
             self.assertTrue(all(f.group is None for f in study.files))
             self.assertEqual({f.path.name for f in study.files}, set(names))
+
+    def test_source_review_marks_generated_photos_without_moving_them(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "received"
+            root.mkdir()
+            names = ("KakaoTalk_20260327_160902169.jpg",
+                     "KakaoTalk_20260518_105023927.jpg",
+                     "KakaoTalk_20261103_142938809.png")
+            for name in names:
+                (root / name).write_bytes(name.encode())
+            (root / "report.jpg").write_bytes(b"different source")
+            with patch.object(storage, "HOME", Path(directory) / "state"), \
+                 patch.object(storage, "downloads_folder", return_value=root):
+                app = Desktop()
+                result = app.scan(dict(roots=[str(root)], deep=False, covers=False,
+                                       dedupe=False, universal=False, folderMode="new"))
+                kakao = [row for row in result["files"] if row["sourceKind"] == "kakaotalk"]
+                self.assertEqual({row["name"] for row in kakao}, set(names))
+                self.assertTrue(all(row["group"] is None for row in kakao))
+                self.assertIsNone(next(row for row in result["files"] if row["name"] == "report.jpg")["sourceKind"])
+                self.assertTrue(all((root / name).exists() for name in names))
+                # Explicit user confirmation uses the existing edit flow.
+                app.edit(dict(kind="create", files=[row["id"] for row in kakao], title="여행 사진"))
+                confirmed = app.scan(dict(roots=[str(root)], deep=False, covers=False,
+                                          dedupe=False, universal=False, folderMode="new"))
+                self.assertIn("여행 사진", {group["title"] for group in confirmed["groups"]})
+                ids = [row["id"] for row in confirmed["files"] if row["sourceKind"] == "kakaotalk"]
+                rows = app.review(dict(files=ids))
+                self.assertEqual(len(rows), 3)
+                self.assertTrue(all((root / name).exists() for name in names))

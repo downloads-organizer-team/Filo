@@ -103,6 +103,19 @@ class PhotoLocationTests(unittest.TestCase):
         study = analyze(self.root, deep=False, universal=False)
         self.assertFalse(any(g.title_kind == "location" for g in study.groups))
 
+    def test_generated_kakao_names_group_only_with_location_evidence(self):
+        names = ("KakaoTalk_20261003_120000001.jpg",
+                 "KakaoTalk_20261003_120100002.jpg",
+                 "KakaoTalk_20261003_120200003.jpg")
+        for name in names:
+            self.photo(name)
+        self.photo("KakaoTalk_20261003_120300004.jpg", exif=False)
+        study = analyze(self.root, deep=False, universal=False)
+        location = [g for g in study.groups if g.title_kind == "location"]
+        self.assertEqual(len(location), 1)
+        self.assertEqual({f.name for f in location[0].members}, set(names))
+        self.assertIsNone(next(f for f in study.files if f.name.endswith("004.jpg")).group)
+
     def test_location_group_precedes_optional_image_category(self):
         for name in ("a.jpg", "b.jpg", "c.jpg"):
             self.photo(name)

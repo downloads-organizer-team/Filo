@@ -220,6 +220,8 @@ dialog{background:var(--surface);width:min(530px,90vw);max-height:84vh;padding:0
 .delete-warning{display:flex;align-items:center;gap:8px;margin:0 0 12px;padding:10px 12px;border-radius:8px;background:rgba(220,38,38,.12);color:#b91c1c;font-weight:600;font-size:13px}
 [data-theme="dark"] .delete-warning{background:rgba(248,113,113,.16);color:#fca5a5}
 .tier-filters{display:flex;flex-wrap:wrap;gap:6px;padding:6px 12px 2px}
+.source-filters{display:flex;flex-wrap:wrap;gap:6px;padding:8px 12px 0}
+.source-hint{margin:0;padding:6px 12px 2px;color:var(--muted);font-size:12px;line-height:1.45}
 .tier-chip{border:1px solid var(--border,rgba(128,128,128,.25));background:transparent;color:inherit;border-radius:999px;padding:3px 10px;font-size:12px;cursor:pointer}
 .tier-chip.active{background:var(--accent,#6854d5);border-color:var(--accent,#6854d5);color:#fff;font-weight:600}
 #extra-options{margin-top:6px}

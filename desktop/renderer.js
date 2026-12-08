@@ -5,7 +5,7 @@ const icon=name=>'<i aria-hidden="true" class="ph ph-'+name+'"></i>';
 const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?" primary":"")+'" data-action="'+action+'">'+(glyph?icon(glyph):"")+esc(label)+'</button>';
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
-let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
+let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all",sourceFilter="all";
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
@@ -165,14 +165,16 @@ function close(){searchVersion++;if($("#dialog").open)$("#dialog").close();dialo
 function errorDialog(e){showDialog("작업을 확인해 주세요","",'<p class="muted">'+esc(e.message||String(e))+'</p>');}
 function setScope(id){
   if(!data)return sourcesDialog();
-  view="review";scope=id==="all"?null:id;query="";
+  view="review";scope=id==="all"?null:id;query="";sourceFilter="all";
   if(scope)expanded.add(folderBranches.get(scope)||scope);
   render();
   if(scope)document.querySelector('[data-tree="'+CSS.escape(folderBranches.get(scope)||scope)+'"]')?.scrollIntoView({block:"nearest"});
 }
 function visibleFiles(){
   const q=query.trim().toLocaleLowerCase();
-  return (data?.files||[]).filter(f=>!q||f.name.toLocaleLowerCase().includes(q));
+  return (data?.files||[]).filter(f=>(sourceFilter==="all"||
+    (f.sourceKind==="kakaotalk"&&(sourceFilter!=="kakao-hold"||!f.group)))&&
+    (!q||f.name.toLocaleLowerCase().includes(q)));
 }
 async function scan(newOptions=options,openReview=true){
   if(busy)return;
@@ -202,6 +204,7 @@ async function scan(newOptions=options,openReview=true){
     const initIds=data.files.filter(f=>f.group&&selected.has(f.id)).map(f=>f.id);
     layoutKey=data.generation+"/"+initIds.join(",");
     tierFilter="all";
+    sourceFilter="all";
     reviewIcons={};
     const scanned=data;
     call("reviewIcons").then(icons=>{
@@ -418,6 +421,9 @@ function render(){
 }
 function editableIds(){
   const ids=visibleFiles().filter(f=>selected.has(f.id)).map(f=>f.id);
+  // Source review requires an explicit check; an inspector opened earlier must
+  // never become an implicit confirmation for a different KakaoTalk photo.
+  if(sourceFilter!=="all")return ids;
   return ids.length?ids:activeId!==null?[activeId]:[];
 }
 function moveCandidates(){
@@ -451,7 +457,11 @@ function updateReviewBar(){
 }
 function review(){
   const tierButtons=[["all","전체"],["duplicate","중복"],["reuse","기존 폴더"],["task","작업"],["category","종류"],["hold","미분류"]];
+  const kakao=options.groupBy==="related"?(data?.files||[]).filter(f=>f.sourceKind==="kakaotalk"):[];
+  const pending=kakao.filter(f=>!f.group);
+  const sourceButtons=[["all","전체 파일"],["kakao","카카오톡 사진 "+kakao.length],["kakao-hold","확인 필요 "+pending.length]];
   $("#content").innerHTML='<div class="review-workspace"><section class="file-pane" aria-label="정리 트리"><div class="file-pane-head"><label class="search">'+icon("magnifying-glass")+'<input id="search" type="search" placeholder="파일명 필터" aria-label="현재 목록에서 파일명 필터"><kbd>Ctrl K</kbd></label></div>'+
+    (kakao.length?'<div class="source-filters" role="group" aria-label="카카오톡 사진 출처 필터">'+sourceButtons.map(([k,l])=>'<button class="tier-chip'+(sourceFilter===k?" active":"")+'" data-source-filter="'+k+'" aria-pressed="'+(sourceFilter===k)+'">'+l+'</button>').join("")+'</div><p class="source-hint" id="source-hint"></p>':"")+
     '<div class="tier-filters" role="group" aria-label="정리 계층 필터">'+tierButtons.map(([k,l])=>'<button class="tier-chip'+(tierFilter===k?" active":"")+'" data-tier-filter="'+k+'" aria-pressed="'+(tierFilter===k)+'">'+l+'</button>').join("")+'</div>'+
     '<div class="selection-bar"><label><input id="all-check" type="checkbox"> 표시 파일 전체 선택</label><div class="selection-actions"><button class="btn" data-file-edit="assign">다른 묶음</button><button class="btn" data-file-edit="unclassify">미분류로</button><button class="btn" data-file-edit="create">새 묶음</button>'+ib("groupMenu","dots-three","선택 파일 추가 편집")+'</div></div>'+
     '<div class="folder-tree" id="folder-tree"></div></section><button id="detail-scrim" data-action="closeDetail" aria-label="파일 목록으로 돌아가기" hidden></button><aside id="file-inspector" class="file-inspector" aria-label="파일 근거" tabindex="-1"><div class="inspector-heading"><h2>파일 근거</h2>'+btn("closeDetail","닫기","x")+'</div><div id="inspector-body" class="inspector-body"></div></aside></div>';
@@ -688,6 +698,14 @@ async function editEntry(button){
 }
 function rows(){
   if(!data||!$("#folder-tree"))return;
+  $(".tier-filters").hidden=sourceFilter!=="all";
+  const hint=$("#source-hint");
+  if(hint){
+    hint.hidden=sourceFilter==="all";
+    hint.textContent=sourceFilter==="kakao-hold"
+      ?"카카오톡 파일명만으로는 사진의 내용이나 채팅방을 알 수 없습니다. 파일명을 두 번 눌러 사진을 연 뒤, 함께 둘 사진만 체크해 새 묶음을 만들거나 기존 묶음에 넣으세요. 선택하지 않은 사진은 원래 위치에 남습니다."
+      :"카카오톡은 다운로드 출처 표시입니다. 위치 등 확인된 근거가 있는 사진만 묶음으로 추천하며, 근거가 부족한 사진은 미분류로 남깁니다.";
+  }
   const ids=moveCandidates().map(f=>f.id),key=data.generation+"/"+ids.join(",");
   if(key!==layoutKey){
     layoutKey=key;layoutReady=false;layout=new Map();
@@ -1137,6 +1155,7 @@ document.addEventListener("click",async e=>{
     if(d.removeRoot!==undefined){sourceDraft.roots.splice(Number(d.removeRoot),1);renderSources();return;}
     if(d.view){if(d.view!=="search"&&!data)return await sourcesDialog();status("");view=d.view;scope=null;detailOpen=false;detailVersion++;render();return;}
     if(d.scope){setScope(d.scope);return;}
+    if(d.sourceFilter){sourceFilter=d.sourceFilter;tierFilter="all";document.querySelectorAll("[data-source-filter]").forEach(b=>{const on=b.dataset.sourceFilter===sourceFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter==="all";b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});rows();return;}
     if(d.tierFilter){tierFilter=d.tierFilter;document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter===tierFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});paintTree();return;}
     if(d.fileEdit){const ids=editableIds();if(!ids.length)return;if(d.fileEdit==="unclassify")return await applyEdit({kind:"assign",files:ids,target:""});return await editForm(d.fileEdit,scope);}
     if(d.detailTab){detailTab=d.detailTab;renderInspector();if(detailTab==="related"&&relatedRows===null)return await loadRelated();return;}

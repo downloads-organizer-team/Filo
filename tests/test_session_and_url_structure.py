@@ -102,6 +102,7 @@ class SessionAndUrlStructureTests(unittest.TestCase):
         ]
         for name, ts in companions:
             self._touch(name, ts)
+        self._touch("KakaoTalk_20261111_200956114.jpg", base + 30)
         s = engine.analyze(self.root, deep=False, min_confidence=0.7)
         by_name = {f.name: f for f in s.files}
         grp = by_name["W01_intro_unity.pdf"].group
@@ -109,6 +110,7 @@ class SessionAndUrlStructureTests(unittest.TestCase):
         members = {f.name for f in grp.members}
         for name in series_names + [c[0] for c in companions]:
             self.assertIn(name, members)
+        self.assertIsNone(by_name["KakaoTalk_20261111_200956114.jpg"].group)
         self.assertNotIn("random_old_invoice.pdf", members)
 
     def test_cross_site_web_surfing_burst_does_not_group(self):

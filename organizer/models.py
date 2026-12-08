@@ -155,6 +155,7 @@ class FileRow(TypedDict):
     size: int
     host: str
     note: str
+    sourceKind: str | None
 
 
 class GroupRow(TypedDict):
