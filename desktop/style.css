@@ -151,6 +151,13 @@ dialog{background:var(--surface);width:min(530px,90vw);max-height:84vh;padding:0
 .branch-file{height:28px;font-size:13px;border-bottom:1px solid var(--line)}
 .branch-file input{margin:0}
 .branch-file .search-name{height:26px}
+.branch-file .entry-text{flex:1;min-width:0}
+.kind-tag{flex:none;font-size:10px;line-height:17px;padding:0 5px;border-radius:5px;background:var(--purple-soft);color:var(--accent-ink)}
+.file-pane-head:has(#kind-filter){display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.file-pane-head:has(#kind-filter) .search{flex:1 1 170px}
+.kind-filter{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted);white-space:nowrap}
+#kind-filter{font:inherit;font-size:12px;color:var(--ink);background:var(--surface);border:1px solid var(--line);border-radius:7px;height:33px;padding:0 6px}
+#kind-filter:focus-visible{outline:2px solid var(--focus)}
 .review-path{color:var(--ink);font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;user-select:text}
 .hold-reason{color:var(--warning)}
 .entry-title{padding:0;min-width:0;text-align:left}

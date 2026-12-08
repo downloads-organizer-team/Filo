@@ -144,7 +144,8 @@ class Desktop:
                     continue  # A destination can disappear during the scan.
         self.generation=uuid4().hex
         files=[FileRow(id=f.index,name=f.name,path=str(f.path),ext=f.ext,group=f.group.gid if f.group else None,
-                    state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note) for f in study.files]
+                    state=f.state,confidence=f.confidence,size=f.size,host=f.host,note=f.note,
+                    documentKind=f.document_kind,documentKindReason=f.document_kind_reason) for f in study.files]
         groups=[GroupRow(id=g.gid,title=g.title,note=g.title_note,reason=group_reason(g),
                          folderEvidence=g.destination_reason.split(" · ") if g.destination_reason else [],
                          confidence=g.confidence,count=len(g.members),kind=g.title_kind)
@@ -219,6 +220,7 @@ class Desktop:
         if f.group and f.group.title_note and f.group.title_note!=f.note:
             evidence=f.group.title_note+"\n"+(evidence or "")
         return dict(note=f.note,evidence=evidence,normalized=f.normalized,sequence=f.sequence,
+                    documentKind=f.document_kind,documentKindReason=f.document_kind_reason,
                     versions=f.versions,tokens=f.tokens,roles=f.roles,path=str(f.path),
                     created=clock(f.created),modified=clock(f.modified),excerpt=f.excerpt_status,
                     course=f.download.course_name,page=f.download.page_title,source_page=f.download.source_page,

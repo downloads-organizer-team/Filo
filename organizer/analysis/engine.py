@@ -19,6 +19,7 @@ from organizer.analysis.existing_folders import recommend
 from organizer.analysis.universal import assign_universal
 from organizer.files.storage import folder_name, plan_group_folders
 from organizer.analysis.scan_progress import tracked
+from organizer.analysis.document_kinds import annotate_unclassified
 from organizer.files import feedback
 
 def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,roots=None,min_confidence=.7,progress=None):
@@ -122,6 +123,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     if group_by=="extension":
         return extension_study(root,roots,folder_mode,stop,status,progress,
                                dedupe=dedupe,dedupe_method=dedupe_method)
+    start=perf_counter()
     study = discover_relations(root,recursive,deep,stop,status,course_covers=course_covers,
                                roots=roots,min_confidence=min_confidence,progress=progress)
     study.folder_mode = folder_mode
@@ -137,7 +139,9 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     status("이동 경로 확인 중")
     plan = plan_group_folders(study,mode=folder_mode,progress=progress)
     eligible_groups(study,plan)
+    annotate_unclassified(study,stop,status)
     study.last_plan = [item for item in plan if item.file.group is not None]
     summarize(study)
     study.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else (2 if g.title_kind=="category" else 1),g.title,g.gid))
+    study.ms=round((perf_counter()-start)*1000)
     return study

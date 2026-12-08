@@ -64,6 +64,8 @@ class File:
     digest: str = ""
     hold_reason: str = ""
     duplicate_of: File | None = None
+    document_kind: str = ""
+    document_kind_reason: str = ""
     @property
     def name(self): return self.path.name
     @property
@@ -155,6 +157,8 @@ class FileRow(TypedDict):
     size: int
     host: str
     note: str
+    documentKind: str
+    documentKindReason: str
 
 
 class GroupRow(TypedDict):

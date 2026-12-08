@@ -5,7 +5,7 @@ const icon=name=>'<i aria-hidden="true" class="ph ph-'+name+'"></i>';
 const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?" primary":"")+'" data-action="'+action+'">'+(glyph?icon(glyph):"")+esc(label)+'</button>';
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
-let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
+let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all",kindFilter="";
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
@@ -149,6 +149,7 @@ function setBusy(value){
   busy=value;
   document.querySelectorAll('[data-action="scan"],[data-action="undo"],[data-action="sources"],[data-action="history"]').forEach(b=>b.disabled=value);
   updateReviewBar();
+  if($("#kind-filter"))$("#kind-filter").disabled=value;
   document.querySelectorAll("[data-folder-check],[data-check],#all-check").forEach(box=>box.disabled=value);
   document.querySelectorAll('[data-file-edit],[data-action="groupRename"],[data-action="groupMenu"]').forEach(b=>b.disabled=value||(!b.matches('[data-action="groupRename"]')&&!editableIds().length));
 }
@@ -172,7 +173,20 @@ function setScope(id){
 }
 function visibleFiles(){
   const q=query.trim().toLocaleLowerCase();
-  return (data?.files||[]).filter(f=>!q||f.name.toLocaleLowerCase().includes(q));
+  return (data?.files||[]).filter(f=>(!q||f.name.toLocaleLowerCase().includes(q))
+    &&(tierFilter!=="hold"||!kindFilter||(!f.group&&f.documentKind===kindFilter)));
+}
+function kindFilterControl(){
+  if(tierFilter!=="hold")return "";
+  const counts=new Map();
+  for(const file of data.files){
+    if(file.group||!file.documentKind)continue;
+    counts.set(file.documentKind,(counts.get(file.documentKind)||0)+1);
+  }
+  if(!counts.size)return "";
+  if(!counts.has(kindFilter))kindFilter="";
+  const choices=[...counts].map(([kind,count])=>'<option value="'+esc(kind)+'"'+(kind===kindFilter?' selected':'')+'>'+esc(kind)+' ('+count+'개)</option>');
+  return '<label class="kind-filter">문서 종류 <select id="kind-filter"'+(busy?' disabled':'')+'><option value="">전체</option>'+choices.join("")+'</select></label>';
 }
 async function scan(newOptions=options,openReview=true){
   if(busy)return;
@@ -451,12 +465,13 @@ function updateReviewBar(){
 }
 function review(){
   const tierButtons=[["all","전체"],["duplicate","중복"],["reuse","기존 폴더"],["task","작업"],["category","종류"],["hold","미분류"]];
-  $("#content").innerHTML='<div class="review-workspace"><section class="file-pane" aria-label="정리 트리"><div class="file-pane-head"><label class="search">'+icon("magnifying-glass")+'<input id="search" type="search" placeholder="파일명 필터" aria-label="현재 목록에서 파일명 필터"><kbd>Ctrl K</kbd></label></div>'+
+  $("#content").innerHTML='<div class="review-workspace"><section class="file-pane" aria-label="정리 트리"><div class="file-pane-head"><label class="search">'+icon("magnifying-glass")+'<input id="search" type="search" placeholder="파일명 필터" aria-label="현재 목록에서 파일명 필터"><kbd>Ctrl K</kbd></label>'+kindFilterControl()+'</div>'+
     '<div class="tier-filters" role="group" aria-label="정리 계층 필터">'+tierButtons.map(([k,l])=>'<button class="tier-chip'+(tierFilter===k?" active":"")+'" data-tier-filter="'+k+'" aria-pressed="'+(tierFilter===k)+'">'+l+'</button>').join("")+'</div>'+
     '<div class="selection-bar"><label><input id="all-check" type="checkbox"> 표시 파일 전체 선택</label><div class="selection-actions"><button class="btn" data-file-edit="assign">다른 묶음</button><button class="btn" data-file-edit="unclassify">미분류로</button><button class="btn" data-file-edit="create">새 묶음</button>'+ib("groupMenu","dots-three","선택 파일 추가 편집")+'</div></div>'+
     '<div class="folder-tree" id="folder-tree"></div></section><button id="detail-scrim" data-action="closeDetail" aria-label="파일 목록으로 돌아가기" hidden></button><aside id="file-inspector" class="file-inspector" aria-label="파일 근거" tabindex="-1"><div class="inspector-heading"><h2>파일 근거</h2>'+btn("closeDetail","닫기","x")+'</div><div id="inspector-body" class="inspector-body"></div></aside></div>';
   $("#search").value=query;
   $("#search").oninput=e=>{query=e.target.value;rows();};
+  if($("#kind-filter"))$("#kind-filter").onchange=e=>{kindFilter=e.target.value;rows();};
   rows();syncInspector();
   if(detailOpen&&activeId!==null)detail(activeId).catch(errorDialog);
 }
@@ -473,7 +488,7 @@ function fileBranch(f){
   const repName=destination.split(/[\\/]/).pop()||destination;
   const targetText=reason||(isDup?"대표: "+repName:parentPath(destination));
   return '<div class="branch-file"><input type="checkbox" data-check="'+f.id+'" aria-label="'+esc(f.name)+' 선택" '+(selected.has(f.id)?"checked":"")+'>'+
-    '<button class="search-name" data-entry="file" data-id="'+f.id+'" aria-label="'+esc(f.name)+' 파일 열기">'+reviewIcon(f.ext)+'<span class="entry-text" title="'+esc(f.name)+'">'+esc(f.name)+'</span></button>'+
+    '<button class="search-name" data-entry="file" data-id="'+f.id+'" aria-label="'+esc(f.name)+(f.documentKind?' · '+esc(f.documentKind):'')+' 파일 열기">'+reviewIcon(f.ext)+'<span class="entry-text" title="'+esc(f.name)+'">'+esc(f.name)+'</span>'+(f.documentKind?'<span class="kind-tag">'+esc(f.documentKind)+'</span>':'')+'</button>'+
     '<span class="review-path" title="'+esc(f.path)+'">'+esc(parentPath(f.path))+'</span>'+
     '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([isDup?"대표 파일: "+destination:destination,reason].filter(Boolean).join("\n"))+'">'+
     esc(targetText)+'</span><button class="entry-info" data-file="'+f.id+'" title="경로와 추천 근거" aria-label="'+esc(f.name)+' 정보">'+icon("info")+'</button></div>';
@@ -724,7 +739,7 @@ function renderInspector(){
   const f=files.get(activeId),info=detailInfo;if(!f||!info||!$("#inspector-body"))return;
   const targetLabel=f.state==="중복 사본"?"보존할 대표 파일":"예상 경로";
   $("#inspector-body").innerHTML='<div class="inspector-file">'+reviewIcon(f.ext)+'<div><h3>'+esc(f.name)+'</h3><p>'+esc((f.ext||"파일").toUpperCase())+' · '+bytes(f.size)+'</p></div></div><div class="detail-tabs" role="group" aria-label="파일 근거 보기 방식"><button data-detail-tab="evidence" aria-pressed="'+(detailTab==="evidence")+'">파일 근거</button><button data-detail-tab="related" aria-pressed="'+(detailTab==="related")+'">'+icon("git-branch")+'관계 보기</button></div>'+
-    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],[targetLabel,originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
+    (detailTab==="related"?relatedContent(f):'<section class="detail-section"><h3>추천 설명</h3><p class="info-note">'+esc(info.note||"추천 설명이 없습니다.")+(info.evidence?'<br>'+esc(info.evidence):"")+'</p>'+infoRows([["현재 묶음",groups.get(f.group)?.title||"미분류"],["문서 종류",info.documentKind],["종류 판단 근거",info.documentKindReason],["판정",f.state],["신뢰도",f.confidence?.toFixed(2)]])+'</section><section class="detail-section"><h3>실제 파일 정보</h3>'+infoRows([["원래 경로",info.path||f.path],[targetLabel,originalLayout.get(f.id)?.target||"원래 위치 유지"],["수정 시각",info.modified],["생성 시각",info.created]])+'</section><details class="detail-more"><summary>추가 분석 정보</summary>'+infoRows([["정규화 이름",info.normalized],["핵심 단어",info.tokens?.join(" · ")],["역할",info.roles?.join(" · ")],["순번",info.sequence],["버전",info.versions?.join(" · ")],["다운로드 페이지",info.page],["출처 페이지",info.source_page],["다운로드 사이트",f.host],["본문 발췌",info.excerpt]])+'</details>');
 }
 function relatedContent(f){
   const center='<div class="relation-center">'+icon("file-text")+'<div><small>선택한 파일</small><strong>'+esc(f.name)+'</strong></div></div>';
@@ -1137,7 +1152,7 @@ document.addEventListener("click",async e=>{
     if(d.removeRoot!==undefined){sourceDraft.roots.splice(Number(d.removeRoot),1);renderSources();return;}
     if(d.view){if(d.view!=="search"&&!data)return await sourcesDialog();status("");view=d.view;scope=null;detailOpen=false;detailVersion++;render();return;}
     if(d.scope){setScope(d.scope);return;}
-    if(d.tierFilter){tierFilter=d.tierFilter;document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter===tierFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});paintTree();return;}
+    if(d.tierFilter){tierFilter=d.tierFilter;kindFilter="";review();return;}
     if(d.fileEdit){const ids=editableIds();if(!ids.length)return;if(d.fileEdit==="unclassify")return await applyEdit({kind:"assign",files:ids,target:""});return await editForm(d.fileEdit,scope);}
     if(d.detailTab){detailTab=d.detailTab;renderInspector();if(detailTab==="related"&&relatedRows===null)return await loadRelated();return;}
     if(d.relatedFile!==undefined){
