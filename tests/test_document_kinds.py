@@ -39,7 +39,9 @@ class DocumentKindTests(TestCase):
                  "Authors: A. Kim, B. Lee\nAbstract: We study translation systems.\n"
                  "Journal of Language Research\nDOI: 10.1234/paper.123")
         self.assertEqual(classify("download.pdf", cover)[0], "논문 원본")
+        self.assertEqual(classify("Neural Machine Translation for Low-Resource Languages.pdf", cover)[0], "논문 원본")
         self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + cover)[0], "논문 관련 자료")
+        self.assertEqual(classify("paper_translation.pdf", cover)[0], "논문 관련 자료")
 
     def test_unnamed_certificate_uses_cover_without_retaining_personal_values(self):
         korean = ("재학증명서\n성명: 홍길동\n학번: 20260001\n"
@@ -54,6 +56,51 @@ class DocumentKindTests(TestCase):
             self.assertNotIn("Jane Doe", reason)
         self.assertEqual(classify("download.pdf", "증명서 신청서\n발급기관\n발급일자"), ("", ""))
         self.assertEqual(classify("download.pdf", "재학증명서\n위 사실을 증명합니다"), ("", ""))
+
+    def test_certificate_mentioned_in_checklist_is_not_the_document_title(self):
+        checklist = ("Checklist for onboarding\n"
+                     "Please attach a Certificate of Employment.\n"
+                     "Verify the date of issue and the name of the university.\n")
+        certificate = ("Certificate of Employment\n"
+                       "Issued by Example University\nDate of Issue: 2026-12-01\n")
+        self.assertEqual(classify("download.pdf", checklist), ("", ""))
+        self.assertEqual(classify("download.pdf", certificate)[0], "증명서")
+
+    def test_renaming_same_paper_does_not_change_its_kind(self):
+        cover = ("Neural Machine Translation for Low-Resource Languages\n"
+                 "Authors: A. Kim, B. Lee\nAbstract: We study translation systems.\n"
+                 "Journal of Language Research\nDOI: 10.1234/paper.123")
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "Downloads"
+            root.mkdir()
+            paper = root / "download.pdf"
+            paper.write_bytes(b"same paper")
+            with patch.object(storage, "HOME", Path(directory) / "state"), \
+                    patch.object(readers, "pdf", return_value=cover):
+                before = engine.analyze(root, deep=True)
+                renamed = root / "Neural Machine Translation for Low-Resource Languages.pdf"
+                paper.rename(renamed)
+                after = engine.analyze(root, deep=True)
+            self.assertEqual(before.files[0].document_kind, "논문 원본")
+            self.assertEqual(after.files[0].document_kind, "논문 원본")
+
+    def test_scan_discards_sensitive_pdf_cover_after_detail(self):
+        cover = ("재학증명서\n성명: 홍길동\n증명번호: 123456789\n"
+                 "발급일자: 2026-12-01\n가나다대학교 총장")
+        with TemporaryDirectory() as directory:
+            root = Path(directory) / "Downloads"
+            root.mkdir()
+            (root / "download.pdf").write_bytes(b"placeholder")
+            with patch.object(storage, "HOME", Path(directory) / "state"), \
+                    patch.object(readers, "pdf", return_value=cover):
+                app = Desktop()
+                result = app.run("scan", {"roots": [str(root)], "deep": True,
+                                          "covers": False, "groupBy": "related"})
+                row = result["files"][0]
+                detail = app.run("detail", {"generation": result["generation"], "id": row["id"]})
+            self.assertEqual(row["documentKind"], "증명서")
+            self.assertEqual(app.study.pdf_cover_cache, {})
+            self.assertNotIn("123456789", detail["documentKindReason"])
 
     def test_only_unclassified_pdfs_are_read_and_hints_do_not_move(self):
         root = Path("C:/example")
@@ -108,6 +155,7 @@ class DocumentKindTests(TestCase):
                                               "covers": False, "groupBy": "related"})
                 row = result["files"][0]
                 detail = app.run("detail", {"generation": result["generation"], "id": row["id"]})
+                self.assertEqual(app.study.pdf_cover_cache, {})
             self.assertEqual(row["documentKind"], "증명서")
             self.assertIn("첫 페이지", detail["documentKindReason"])
             self.assertIsNone(row["group"])

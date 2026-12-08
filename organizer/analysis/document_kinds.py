@@ -22,7 +22,7 @@ CERTIFICATE_TITLE = re.compile(
     r"(?:재학|휴학|졸업|성적|재직|경력|수료|학위|어학|소득금액|납세|"
     r"가족관계|혼인관계|건강보험\s*자격득실|사업자등록|인감)\s*(?:증명서|확인서|증명)|"
     r"주민등록(?:표)?\s*(?:등본|초본)|(?:증명서|확인서)|"
-    r"\b(?:certificate\s+of\s+[a-z][a-z ]{2,45}|official\s+transcript|"
+    r"\b(?:certificate\s+of\s+(?:enrollment|employment|graduation|completion|degree|income)|official\s+transcript|"
     r"academic\s+transcript|employment\s+verification)\b", re.I,
 )
 CERTIFICATE_ISSUER = re.compile(
@@ -39,7 +39,9 @@ CERTIFICATE_ISSUANCE = re.compile(
 DERIVATIVE_NAME = re.compile(
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translated|translation|summary|review\s+slides)\b", re.I,
+    r"\b(?:translated\s+(?:by|version|copy|paper|article)|translation\s+of|"
+    r"(?:paper|article)\s+translation|summary\s+of|"
+    r"(?:paper|article)\s+summary|review\s+slides)\b", re.I,
 )
 DERIVATIVE_COVER = re.compile(
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
@@ -74,8 +76,9 @@ def classify(name, text=""):
     cover_heading = "\n".join(cover.splitlines()[:3])
     if DERIVATIVE_COVER.search(cover_heading) and (PAPER_NAME.search(stem + " " + cover) or IDENTIFIER.search(text)):
         return "논문 관련 자료", "첫 페이지에 번역·해설·요약 표시가 있음"
-    heading = re.sub(r"\s+", " ", text[:450])
-    if (CERTIFICATE_TITLE.search(heading) and not CERTIFICATE_EXCLUDE.search(heading[:160])
+    heading_lines = [re.sub(r"\s+", " ", line).strip() for line in text[:450].splitlines() if line.strip()]
+    title_line = next((line for line in heading_lines[:3] if CERTIFICATE_TITLE.fullmatch(line)), "")
+    if (title_line and not CERTIFICATE_EXCLUDE.search(" ".join(heading_lines[:3]))
             and CERTIFICATE_ISSUER.search(text) and CERTIFICATE_ISSUANCE.search(text)):
         return "증명서", "첫 페이지: 증명서 제목 · 발급기관 · 발급정보"
     clues = []

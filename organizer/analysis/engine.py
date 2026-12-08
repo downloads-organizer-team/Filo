@@ -139,7 +139,12 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     status("이동 경로 확인 중")
     plan = plan_group_folders(study,mode=folder_mode,progress=progress)
     eligible_groups(study,plan)
-    annotate_unclassified(study,stop,status)
+    try:
+        annotate_unclassified(study,stop,status)
+    finally:
+        # The cache only prevents duplicate page reads within this scan. Do not
+        # retain certificate contents (including personal values) in Desktop.study.
+        study.pdf_cover_cache.clear()
     study.last_plan = [item for item in plan if item.file.group is not None]
     summarize(study)
     study.groups.sort(key=lambda g:(0 if g.title_kind=="duplicate" else (2 if g.title_kind=="category" else 1),g.title,g.gid))
