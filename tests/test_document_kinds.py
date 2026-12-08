@@ -33,6 +33,27 @@ class DocumentKindTests(TestCase):
                      "회의 transcript.txt"):
             self.assertEqual(classify(name), ("", ""), name)
         self.assertEqual(classify("academic transcript.pdf")[0], "증명서")
+        self.assertEqual(classify("재학증명서 온라인 발급 서비스 이용 안내.pdf"), ("", ""))
+
+    def test_explicit_language_translation_suffix_is_derivative(self):
+        cover = ("Urban School Gardens\nAuthors: A. Kim\nAbstract: Research results.\n"
+                 "Journal of Education\nDOI: 10.1234/paper.123")
+        for suffix in ("(English Translation)", "(Translated Version)", "(Korean Translation)"):
+            self.assertEqual(classify(f"Urban School Gardens {suffix}.pdf", cover)[0], "논문 관련 자료")
+        self.assertEqual(classify("Neural Machine Translation for Low-Resource Languages.pdf", cover)[0], "논문 원본")
+
+    def test_bilingual_certificate_title(self):
+        evidence = "\n가상대학교 총장\n발급일자: 2026-01-01\n위 사실을 증명합니다."
+        for title in ("재학증명서", "재학증명서 (Certificate of Enrollment)",
+                      "Certificate of Enrollment (재학증명서)"):
+            self.assertEqual(classify("download.pdf", title + evidence)[0], "증명서")
+
+    def test_checklist_item_and_instruction_are_not_issuance_evidence(self):
+        checklist = ("Checklist for onboarding\nCertificate of Employment\n"
+                     "Verify the date of issue and the name of the university.")
+        self.assertEqual(classify("download.pdf", checklist), ("", ""))
+        self.assertEqual(classify("download.pdf", "Certificate of Employment\n"
+                                  "Verify the date of issue and the name of the university."), ("", ""))
 
     def test_translation_in_paper_topic_is_not_a_derivative(self):
         cover = ("Neural Machine Translation for Low-Resource Languages\n"
