@@ -16,8 +16,8 @@ CERTIFICATE = re.compile(
 )
 CERTIFICATE_EXCLUDE = re.compile(
     r"(?:신청|제출|발급|작성)\s*(?:안내|방법|절차|가이드|신청서)|"
-    r"(?:신청서|양식|서식|샘플|예시|작성법|이용\s*안내|서비스\s*안내)|"
-    r"\b(?:application|guide|instructions?|template|sample|request|form|checklist)\b", re.I)
+    r"(?:신청서|양식|서식|샘플|예시|작성법|이용\s*안내|서비스\s*안내|체크\s*리스트|제출\s*(?:서류|목록))|"
+    r"\b(?:application|guide|instructions?|template|sample|request|form|check\s*list|checklist|onboarding)\b", re.I)
 CERTIFICATE_TITLE = re.compile(
     r"(?:재학|휴학|졸업|성적|재직|경력|수료|학위|어학|소득금액|납세|"
     r"가족관계|혼인관계|건강보험\s*자격득실|사업자등록|인감)\s*(?:증명서|확인서|증명)|"
@@ -36,18 +36,27 @@ CERTIFICATE_ISSUANCE = re.compile(
     r"\b(?:date\s+of\s+issue|issue\s+date|certificate\s*(?:no\.?|number)|"
     r"document\s*(?:no\.?|number)|hereby\s+certif(?:y|ies))\b", re.I,
 )
+COPY_SUFFIX = re.compile(
+    r"(?:\s*(?:[（(]\s*\d{1,3}\s*[)）]|[-–—]\s*(?:copy|복사본)(?:\s*[（(]\s*\d{1,3}\s*[)）])?))+\s*$",
+    re.I,
+)
+LANG_TRANSLATION = r"(?:english|korean|japanese|chinese|french|german|spanish)\s+translation"
 DERIVATIVE_NAME = re.compile(
-    r"[（(]\s*(?:english|korean|japanese|chinese|french|german|spanish)\s+translation\s*[)）]\s*$|"
+    rf"[（(\[]\s*{LANG_TRANSLATION}\s*[)）\]]\s*$|"
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translated\s+(?:by|version|copy|paper|article)|translation\s+of|"
+    r"\b(?:translated\s+(?:by|from|version|copy|paper|article)|"
+    r"translation\s+of\s+(?:the\s+|this\s+)?(?:paper|article|original|manuscript)|"
     r"(?:paper|article)\s+translation|summary\s+of|"
     r"(?:paper|article)\s+summary|review\s+slides)\b", re.I,
 )
 DERIVATIVE_COVER = re.compile(
+    rf"^\s*(?:[（(\[]\s*)?{LANG_TRANSLATION}(?:\s*[)）\]])?\s*$|"
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translated\s+by|translation\s+of|summary\s+of|review\s+slides)\b", re.I,
+    r"\b(?:translated\s+(?:by|from)|"
+    r"translation\s+of\s+(?:the\s+|this\s+)?(?:paper|article|original|manuscript)|"
+    r"summary\s+of|review\s+slides)\b", re.I | re.M,
 )
 ABSTRACT = re.compile(r"\babstract\b|(?<![가-힣])초록\s*[:：]", re.I)
 VENUE = re.compile(
@@ -72,7 +81,8 @@ def certificate_title(line):
 
 def classify(name, text=""):
     """Return (kind, reason). Empty kind means there is insufficient evidence."""
-    stem = name.rsplit(".", 1)[0].replace("_", " ").replace("-", " ")
+    raw_stem = COPY_SUFFIX.sub("", name.rsplit(".", 1)[0])
+    stem = raw_stem.replace("_", " ").replace("-", " ").strip()
     if CERTIFICATE_EXCLUDE.search(stem) and CERTIFICATE_TITLE.search(stem):
         return "", ""
     if CERTIFICATE.search(stem):
@@ -94,7 +104,6 @@ def classify(name, text=""):
     evidence_lines = [line for line in text.splitlines() if not CERTIFICATE_GUIDANCE.search(line)]
     issuance_text = "\n".join(evidence_lines)
     if (title_line and not CERTIFICATE_EXCLUDE.search(" ".join(heading_lines[:3]))
-            and not CERTIFICATE_GUIDANCE.search(" ".join(heading_lines[:3]))
             and CERTIFICATE_ISSUER.search(issuance_text) and CERTIFICATE_ISSUANCE.search(issuance_text)):
         return "증명서", "첫 페이지: 증명서 제목 · 발급기관 · 발급정보"
     clues = []

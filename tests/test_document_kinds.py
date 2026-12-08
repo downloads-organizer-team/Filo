@@ -38,9 +38,18 @@ class DocumentKindTests(TestCase):
     def test_explicit_language_translation_suffix_is_derivative(self):
         cover = ("Urban School Gardens\nAuthors: A. Kim\nAbstract: Research results.\n"
                  "Journal of Education\nDOI: 10.1234/paper.123")
-        for suffix in ("(English Translation)", "(Translated Version)", "(Korean Translation)"):
-            self.assertEqual(classify(f"Urban School Gardens {suffix}.pdf", cover)[0], "논문 관련 자료")
+        for suffix in (
+            "(English Translation)",
+            "(English Translation) (1)",
+            "(English Translation)(2)",
+            "(English Translation) - Copy",
+            "(English Translation) - 복사본 (1)",
+            "(Translated Version)",
+            "(Korean Translation)",
+        ):
+            self.assertEqual(classify(f"Urban School Gardens {suffix}.pdf", cover)[0], "논문 관련 자료", suffix)
         self.assertEqual(classify("Neural Machine Translation for Low-Resource Languages.pdf", cover)[0], "논문 원본")
+        self.assertEqual(classify("Neural Machine Translation for Low-Resource Languages (1).pdf", cover)[0], "논문 원본")
 
     def test_bilingual_certificate_title(self):
         evidence = "\n가상대학교 총장\n발급일자: 2026-01-01\n위 사실을 증명합니다."
@@ -51,17 +60,37 @@ class DocumentKindTests(TestCase):
     def test_checklist_item_and_instruction_are_not_issuance_evidence(self):
         checklist = ("Checklist for onboarding\nCertificate of Employment\n"
                      "Verify the date of issue and the name of the university.")
+        korean_checklist = ("제출 서류 목록\n재직증명서\n가상대학교 총장\n발급일자: 2026-01-01")
+        verified_certificate = (
+            "Certificate of Employment\n"
+            "Please verify this certificate using the QR code.\n"
+            "Issued by Example University\n"
+            "Date of Issue: 2026-01-01\n"
+            "We hereby certify that the named person is employed."
+        )
         self.assertEqual(classify("download.pdf", checklist), ("", ""))
+        self.assertEqual(classify("download.pdf", korean_checklist), ("", ""))
         self.assertEqual(classify("download.pdf", "Certificate of Employment\n"
                                   "Verify the date of issue and the name of the university."), ("", ""))
+        self.assertEqual(classify("download.pdf", verified_certificate)[0], "증명서")
 
     def test_translation_in_paper_topic_is_not_a_derivative(self):
         cover = ("Neural Machine Translation for Low-Resource Languages\n"
                  "Authors: A. Kim, B. Lee\nAbstract: We study translation systems.\n"
                  "Journal of Language Research\nDOI: 10.1234/paper.123")
+        metaphor_cover = ("The Translation of Culture-Specific Metaphors in Modern Poetry\n"
+                          "Authors: A. Kim, B. Lee\nAbstract: We examine metaphor translation in modern poetry.\n"
+                          "Journal of Literary Studies\nDOI: 10.1234/poetry.123")
         self.assertEqual(classify("download.pdf", cover)[0], "논문 원본")
         self.assertEqual(classify("Neural Machine Translation for Low-Resource Languages.pdf", cover)[0], "논문 원본")
+        self.assertEqual(classify("download.pdf", metaphor_cover)[0], "논문 원본")
+        self.assertEqual(
+            classify("The Translation of Culture-Specific Metaphors in Modern Poetry.pdf", metaphor_cover)[0],
+            "논문 원본",
+        )
         self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + cover)[0], "논문 관련 자료")
+        self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + metaphor_cover)[0], "논문 관련 자료")
+        self.assertEqual(classify("download.pdf", "English Translation\n" + metaphor_cover)[0], "논문 관련 자료")
         self.assertEqual(classify("paper_translation.pdf", cover)[0], "논문 관련 자료")
 
     def test_unnamed_certificate_uses_cover_without_retaining_personal_values(self):
