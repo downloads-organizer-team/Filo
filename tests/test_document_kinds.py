@@ -6,6 +6,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from organizer.analysis import engine
+from organizer.analysis import readers
 from organizer.analysis.document_kinds import annotate_unclassified, classify
 from organizer.desktop_service import Desktop
 from organizer.files import storage
@@ -28,6 +29,17 @@ class DocumentKindTests(TestCase):
         self.assertEqual(classify("주민등록등본.pdf")[0], "증명서")
         self.assertEqual(classify("재학증명서_발급안내.pdf"), ("", ""))
         self.assertEqual(classify("증명서_신청서.pdf"), ("", ""))
+        for name in ("재학증명서_제출_안내.pdf", "certificate-application-guide.pdf",
+                     "회의 transcript.txt"):
+            self.assertEqual(classify(name), ("", ""), name)
+        self.assertEqual(classify("academic transcript.pdf")[0], "증명서")
+
+    def test_translation_in_paper_topic_is_not_a_derivative(self):
+        cover = ("Neural Machine Translation for Low-Resource Languages\n"
+                 "Authors: A. Kim, B. Lee\nAbstract: We study translation systems.\n"
+                 "Journal of Language Research\nDOI: 10.1234/paper.123")
+        self.assertEqual(classify("download.pdf", cover)[0], "논문 원본")
+        self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + cover)[0], "논문 관련 자료")
 
     def test_unnamed_certificate_uses_cover_without_retaining_personal_values(self):
         korean = ("재학증명서\n성명: 홍길동\n학번: 20260001\n"
@@ -59,7 +71,7 @@ class DocumentKindTests(TestCase):
                                       document_kind="", document_kind_reason="")
         study = SimpleNamespace(files=[pdf, grouped, held, certificate], deep=True)
         cover = "Research Article Authors: Kim Abstract: A study. Journal of Security."
-        with patch("organizer.analysis.document_kinds.readers.read", return_value=(cover, "일부 판독")) as read:
+        with patch("organizer.analysis.document_kinds.readers.read_pdf_cover", return_value=(cover, "일부 판독")) as read:
             annotate_unclassified(study)
         read.assert_called_once()
         self.assertIs(read.call_args.args[0], pdf)
@@ -91,7 +103,7 @@ class DocumentKindTests(TestCase):
             cover = "재학증명서\n위 사실을 증명합니다.\n발급일자: 2026-12-01\n가나다대학교 총장"
             with patch.object(storage, "HOME", Path(directory) / "state"):
                 app = Desktop()
-                with patch("organizer.analysis.document_kinds.readers.read", return_value=(cover, "일부 판독")):
+                with patch("organizer.analysis.document_kinds.readers.read_pdf_cover", return_value=(cover, "일부 판독")):
                     result = app.run("scan", {"roots": [str(root)], "deep": True,
                                               "covers": False, "groupBy": "related"})
                 row = result["files"][0]
@@ -101,3 +113,41 @@ class DocumentKindTests(TestCase):
             self.assertIsNone(row["group"])
             self.assertEqual(result["layout"], [])
             self.assertTrue(original.is_file())
+
+    def test_pdf_metadata_title_is_not_visible_cover_evidence(self):
+        from organizer import APP_ROOT
+        import sys
+        sys.path.insert(0, str(APP_ROOT / "vendor" / "pypdf.zip"))
+        from pypdf import PdfWriter
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / "download.pdf"
+            writer = PdfWriter()
+            writer.add_blank_page(width=612, height=792)
+            writer.add_metadata({"/Title": "Certificate of Employment - Issued by University - Date of Issue"})
+            with path.open("wb") as stream:
+                writer.write(stream)
+            f = SimpleNamespace(path=path, name=path.name, ext="pdf", size=path.stat().st_size,
+                                offline=False, group=None, hold_reason="", duplicate_of=None,
+                                document_kind="", document_kind_reason="")
+            study = SimpleNamespace(files=[f], deep=True, pdf_cover_cache={})
+            annotate_unclassified(study)
+            self.assertEqual(f.document_kind, "")
+
+    def test_page_one_is_reused_during_same_scan(self):
+        from organizer.analysis.cover_series import extract_page1_header
+        with TemporaryDirectory() as directory:
+            cache = {}
+            files = []
+            for number in (1, 2):
+                path = Path(directory) / f"Lecture {number}.pdf"
+                path.write_bytes(b"placeholder")
+                files.append(SimpleNamespace(path=path, name=path.name, ext="pdf", size=11,
+                                             offline=False, group=None, hold_reason="", duplicate_of=None,
+                                             document_kind="", document_kind_reason=""))
+            with patch.object(readers, "pdf", return_value="Lecture\nUnrelated page text") as parser:
+                for f in files:
+                    extract_page1_header(f, cache)
+                annotate_unclassified(SimpleNamespace(files=files, deep=True, pdf_cover_cache=cache))
+                self.assertEqual(parser.call_count, 2)
+                annotate_unclassified(SimpleNamespace(files=files, deep=True, pdf_cover_cache={}))
+                self.assertEqual(parser.call_count, 4)

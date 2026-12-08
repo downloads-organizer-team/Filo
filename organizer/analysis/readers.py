@@ -191,3 +191,17 @@ def read(f):
     except Exception as error:
         return "",f"읽기 실패 ({type(error).__name__})"
     return text,"일부 판독" if text else "판독 가능한 텍스트 없음"
+
+
+def read_pdf_cover(f, cache=None):
+    """Return visible page-one text, shared only within the current scan."""
+    if f.ext != "pdf":return "","지원하지 않는 형식"
+    if f.offline:return "","오프라인 파일"
+    if f.size > 48*1024*1024:return "","48MiB 크기 한도 초과"
+    if cache is not None and f.path in cache:
+        text = cache[f.path]
+    else:
+        try:text = pdf(f.path, cover_only=True).strip()
+        except Exception as error:return "",f"읽기 실패 ({type(error).__name__})"
+        if cache is not None:cache[f.path] = text
+    return text,"일부 판독" if text else "판독 가능한 텍스트 없음"

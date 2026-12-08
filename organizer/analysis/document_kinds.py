@@ -11,9 +11,13 @@ CERTIFICATE = re.compile(
     r"(?:재학|휴학|졸업|성적|재직|경력|수료|학위|어학|소득금액|납세|"
     r"가족관계|혼인관계|건강보험\s*자격득실|사업자등록|인감)\s*(?:확인서|증명서|증명)|"
     r"주민등록(?:표)?\s*(?:등본|초본)|"
-    r"(?:certificate|transcript)\b", re.I,
+    r"\b(?:certificate\s+of\s+(?:enrollment|employment|graduation|completion|degree|income)|"
+    r"academic\s+transcript|official\s+transcript|employment\s+verification)\b", re.I,
 )
-CERTIFICATE_EXCLUDE = re.compile(r"(?:신청서|발급\s*(?:안내|방법)|양식|서식|샘플|예시|작성법)")
+CERTIFICATE_EXCLUDE = re.compile(
+    r"(?:신청|제출|발급|작성)\s*(?:안내|방법|절차|가이드|신청서)|"
+    r"(?:신청서|양식|서식|샘플|예시|작성법)|"
+    r"\b(?:application|guide|instructions?|template|sample|request|form)\b", re.I)
 CERTIFICATE_TITLE = re.compile(
     r"(?:재학|휴학|졸업|성적|재직|경력|수료|학위|어학|소득금액|납세|"
     r"가족관계|혼인관계|건강보험\s*자격득실|사업자등록|인감)\s*(?:증명서|확인서|증명)|"
@@ -32,10 +36,15 @@ CERTIFICATE_ISSUANCE = re.compile(
     r"\b(?:date\s+of\s+issue|issue\s+date|certificate\s*(?:no\.?|number)|"
     r"document\s*(?:no\.?|number)|hereby\s+certif(?:y|ies))\b", re.I,
 )
-DERIVATIVE = re.compile(
+DERIVATIVE_NAME = re.compile(
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translation|translated|summary|review\s+slides)\b", re.I,
+    r"\b(?:translated|translation|summary|review\s+slides)\b", re.I,
+)
+DERIVATIVE_COVER = re.compile(
+    r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
+    r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
+    r"\b(?:translated\s+by|translation\s+of|summary\s+of|review\s+slides)\b", re.I,
 )
 ABSTRACT = re.compile(r"\babstract\b|(?<![가-힣])초록\s*[:：]", re.I)
 VENUE = re.compile(
@@ -55,14 +64,15 @@ def classify(name, text=""):
         return "", ""
     if CERTIFICATE.search(stem):
         return "증명서", "파일명에 증명서 종류가 명시됨"
-    if DERIVATIVE.search(stem) and PAPER_NAME.search(stem + " " + text):
+    if DERIVATIVE_NAME.search(stem) and PAPER_NAME.search(stem + " " + text):
         return "논문 관련 자료", "파일명에 번역·해설·요약 등 2차 자료가 명시됨"
     if not text:
         return "", ""
     # Translation files often reproduce the original DOI and abstract. Check the
     # cover before looking for positive scholarly evidence.
     cover = text[:1000]
-    if DERIVATIVE.search(cover) and (PAPER_NAME.search(stem + " " + cover) or IDENTIFIER.search(text)):
+    cover_heading = "\n".join(cover.splitlines()[:3])
+    if DERIVATIVE_COVER.search(cover_heading) and (PAPER_NAME.search(stem + " " + cover) or IDENTIFIER.search(text)):
         return "논문 관련 자료", "첫 페이지에 번역·해설·요약 표시가 있음"
     heading = re.sub(r"\s+", " ", text[:450])
     if (CERTIFICATE_TITLE.search(heading) and not CERTIFICATE_EXCLUDE.search(heading[:160])
@@ -99,5 +109,5 @@ def annotate_unclassified(study, stop=lambda: None, status=lambda text: None):
             continue
         text = ""
         if study.deep and f.ext == "pdf":
-            text, _ = readers.read(f)
+            text, _ = readers.read_pdf_cover(f, getattr(study, "pdf_cover_cache", None))
         f.document_kind, f.document_kind_reason = classify(f.name, text)

@@ -174,7 +174,13 @@ function setScope(id){
 function visibleFiles(){
   const q=query.trim().toLocaleLowerCase();
   return (data?.files||[]).filter(f=>(!q||f.name.toLocaleLowerCase().includes(q))
-    &&(tierFilter!=="hold"||!kindFilter||(!f.group&&f.documentKind===kindFilter)));
+    &&(tierFilter!=="hold"||!kindFilter||(!f.group&&f.documentKind===kindFilter))
+    &&(tierFilter==="all"||(()=>{
+      const id=folderBranches.get(f.group)||"hold",g=groups.get(id);
+      const destination=layout.get(f.id)||originalLayout.get(f.id);
+      const tier=!g?"hold":g.kind==="duplicate"?"duplicate":g.kind==="category"?"category":destination?.mode==="existing"?"reuse":"task";
+      return tier===tierFilter;
+    })()));
 }
 function kindFilterControl(){
   if(tierFilter!=="hold")return "";
@@ -431,8 +437,7 @@ function render(){
   else flow();
 }
 function editableIds(){
-  const ids=visibleFiles().filter(f=>selected.has(f.id)).map(f=>f.id);
-  return ids.length?ids:activeId!==null?[activeId]:[];
+  return visibleFiles().filter(f=>selected.has(f.id)).map(f=>f.id);
 }
 function moveCandidates(){
   return visibleFiles().filter(f=>f.group&&selected.has(f.id));

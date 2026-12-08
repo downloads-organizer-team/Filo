@@ -27,11 +27,11 @@ def _norm_header_key(text: str) -> str:
     return re.sub(r"[\s_.\-·:]+", "", text).casefold()
 
 
-def extract_page1_header(f) -> tuple[str, str] | None:
+def extract_page1_header(f, cache=None) -> tuple[str, str] | None:
     """Return (display_header, normalized_key) from the first meaningful top line of page 1 / slide 1."""
     try:
         if f.ext == "pdf":
-            raw = readers.pdf(f.path, cover_only=True)
+            raw, _ = readers.read_pdf_cover(f, cache)
         else:
             raw = readers.office(f.path)
     except Exception:
@@ -119,7 +119,7 @@ def group_by_cover_header(study, rules, stop, status=lambda text: None):
     buckets = defaultdict(list)
     for p_key, f in work:
         stop()
-        header = extract_page1_header(f)
+        header = extract_page1_header(f, study.pdf_cover_cache)
         if header:
             display_line, norm_key = header
             buckets[(p_key, norm_key)].append((display_line, f))

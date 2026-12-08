@@ -131,6 +131,7 @@ class Study:
     folder_spans: dict[str, float] = field(default_factory=dict, repr=False)
     flat_folder: list[bool] = field(default_factory=list, repr=False)
     effective_ts: list[float] = field(default_factory=list, repr=False)
+    pdf_cover_cache: dict[Path, str] = field(default_factory=dict, repr=False)
 
 
 class ScanOptions(TypedDict):
