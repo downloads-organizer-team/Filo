@@ -12,7 +12,7 @@ from organizer.models import Group
 
 SCREENSHOT_RE = re.compile(r"^(?:screenshot|screen shot|스크린샷|화면 캡처|캡처)", re.I)
 
-IMAGE_EXTS = frozenset({"jpg", "jpeg", "png", "gif", "webp", "heic", "bmp", "svg"})
+IMAGE_EXTS = frozenset({"jpg", "jpeg", "png", "gif", "webp", "heic", "heif", "bmp", "svg"})
 
 EXT_TO_CATEGORY: dict[str, str] = {}
 for _cat, _exts in (

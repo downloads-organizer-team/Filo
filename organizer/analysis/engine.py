@@ -17,6 +17,7 @@ from organizer.analysis.constraints import Constraints
 from organizer.analysis.eligibility import identify_files, eligible_groups
 from organizer.analysis.existing_folders import recommend
 from organizer.analysis.universal import assign_universal
+from organizer.analysis.photo_locations import assign_photo_locations
 from organizer.files.storage import folder_name, plan_group_folders
 from organizer.analysis.scan_progress import tracked
 from organizer.files import feedback
@@ -130,6 +131,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
     study.universal = bool(universal)
     if folder_mode == "reuse":
         recommend(study,stop,status,progress)
+    assign_photo_locations(study,stop,status)
     if study.universal:
         eligible_groups(study,plan_group_folders(study,mode=folder_mode))
         assign_universal(study,stop,status)
