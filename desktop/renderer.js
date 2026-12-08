@@ -10,6 +10,16 @@ let sourceSelected=new Set();
 function reviewSelection(){
   return sourceFilter==="all"?selected:sourceSelected;
 }
+function snapshotSelections(filesList,translate=p=>p){
+  return {
+    selected:new Set(filesList.filter(f=>selected.has(f.id)).map(f=>translate(f.path))),
+    sourceSelected:new Set(filesList.filter(f=>sourceSelected.has(f.id)).map(f=>translate(f.path)))
+  };
+}
+function restoreSelections(filesList,saved){
+  selected=new Set(filesList.filter(f=>saved.selected.has(f.path)).map(f=>f.id));
+  sourceSelected=new Set(filesList.filter(f=>f.sourceKind==="kakaotalk"&&saved.sourceSelected.has(f.path)).map(f=>f.id));
+}
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
@@ -209,7 +219,6 @@ async function scan(newOptions=options,openReview=true){
     const initIds=data.files.filter(f=>f.group&&reviewSelection().has(f.id)).map(f=>f.id);
     layoutKey=data.generation+"/"+initIds.join(",");
     tierFilter="all";
-    sourceFilter="all";
     reviewIcons={};
     const scanned=data;
     call("reviewIcons").then(icons=>{
@@ -632,7 +641,7 @@ async function applyRename(button,title,prepared){
     renameSearchPaths(result);
     if(result.refresh&&data){
       const translate=p=>p===result.old?result.path:p.startsWith(result.old+"\\")?result.path+p.slice(result.old.length):p;
-      const checked=new Set(data.files.filter(f=>reviewSelection().has(f.id)).map(f=>translate(f.path)));
+      const savedSelections=snapshotSelections(data.files,translate);
       const openPaths=new Set(data.files.filter(f=>expanded.has(folderBranches.get(f.group)||"hold")).map(f=>translate(f.path)));
       const before=data;
       await scan({...options,roots:result.roots},false);
@@ -640,7 +649,7 @@ async function applyRename(button,title,prepared){
         data=null;groups.clear();files.clear();view="search";render();
         return;
       }
-      selected=new Set(data.files.filter(f=>checked.has(f.path)).map(f=>f.id));
+      restoreSelections(data.files,savedSelections);
       for(const f of data.files){
         if(openPaths.has(f.path))expanded.add(folderBranches.get(f.group)||"hold");
         if(entry==="file"&&f.path===result.path){
