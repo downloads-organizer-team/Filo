@@ -91,6 +91,14 @@ class DocumentKindTests(TestCase):
         self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + cover)[0], "논문 관련 자료")
         self.assertEqual(classify("download.pdf", "Translated by A. Kim\n" + metaphor_cover)[0], "논문 관련 자료")
         self.assertEqual(classify("download.pdf", "English Translation\n" + metaphor_cover)[0], "논문 관련 자료")
+        self.assertEqual(
+            classify("download.pdf", "English translation of “도시 학교 정원”\n" + cover)[0],
+            "논문 관련 자료",
+        )
+        self.assertEqual(
+            classify("download.pdf", "Translation of: Urban School Gardens\n" + cover)[0],
+            "논문 관련 자료",
+        )
         self.assertEqual(classify("paper_translation.pdf", cover)[0], "논문 관련 자료")
 
     def test_unnamed_certificate_uses_cover_without_retaining_personal_values(self):

@@ -45,18 +45,20 @@ DERIVATIVE_NAME = re.compile(
     rf"[（(\[]\s*{LANG_TRANSLATION}\s*[)）\]]\s*$|"
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translated\s+(?:by|from|version|copy|paper|article)|"
-    r"translation\s+of\s+(?:the\s+|this\s+)?(?:paper|article|original|manuscript)|"
-    r"(?:paper|article)\s+translation|summary\s+of|"
-    r"(?:paper|article)\s+summary|review\s+slides)\b", re.I,
+    rf"\b(?:translated\s+(?:by|from|version|copy|paper|article)\b|"
+    rf"{LANG_TRANSLATION}\s*(?:of\b|[:：])|"
+    r"translation\s+of\s*(?:[:：]|(?:the\s+|this\s+)?(?:paper|article|original|manuscript)\b)|"
+    r"(?:paper|article)\s+translation\b|summary\s+of\b|"
+    r"(?:paper|article)\s+summary\b|review\s+slides\b)", re.I,
 )
 DERIVATIVE_COVER = re.compile(
     rf"^\s*(?:[（(\[]\s*)?{LANG_TRANSLATION}(?:\s*[)）\]])?\s*$|"
     r"(?:국문|한글|한국어|영문|영어)\s*(?:번역|해설|요약)|"
     r"(?:번역본|번역문|완역|논문\s*(?:리뷰|해설|요약|발표|정리))|"
-    r"\b(?:translated\s+(?:by|from)|"
-    r"translation\s+of\s+(?:the\s+|this\s+)?(?:paper|article|original|manuscript)|"
-    r"summary\s+of|review\s+slides)\b", re.I | re.M,
+    rf"\b(?:translated\s+(?:by|from)\b|"
+    rf"{LANG_TRANSLATION}\s*(?:of\b|[:：])|"
+    r"translation\s+of\s*(?:[:：]|(?:the\s+|this\s+)?(?:paper|article|original|manuscript)\b)|"
+    r"summary\s+of\b|review\s+slides\b)", re.I | re.M,
 )
 ABSTRACT = re.compile(r"\babstract\b|(?<![가-힣])초록\s*[:：]", re.I)
 VENUE = re.compile(
