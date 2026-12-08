@@ -64,7 +64,7 @@ def filename(f):
     # a chat room nor a topic. Keep only a meaningful suffix if one was supplied.
     if match := KAKAO_AUTO_PREFIX.match(text):
         text=text[match.end():].strip(" _-")
-        if re.fullmatch(r"(?:복사본|copy)(?:\s*\(\d+\))?", text):
+        if re.fullmatch(r"(?:(?:복사본|copy)(?:\s*\(\d+\))?[ _-]*)+", text):
             text=""
     f.versions=tuple(m.group().strip() for m in VERSION.finditer(text))
     text=VERSION.sub(" ",text)

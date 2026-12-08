@@ -6,6 +6,10 @@ const btn=(action,label,glyph="",primary=false)=>'<button class="btn'+(primary?"
 const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-action="'+action+'" aria-label="'+esc(label)+'" title="'+esc(label)+'" '+(disabled?"disabled":"")+'>'+icon(glyph)+'</button>';
 const titles={search:"파일 검색",review:"파일 정리",matrix:"유사도 행렬",flow:"분석 과정"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all",sourceFilter="all";
+let sourceSelected=new Set();
+function reviewSelection(){
+  return sourceFilter==="all"?selected:sourceSelected;
+}
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,renderId=0,toastTimer,dialogAction=null;
 let mxRow=0,mxCol=0,pair=null,options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
@@ -198,10 +202,11 @@ async function scan(newOptions=options,openReview=true){
       if(!destinations.has(path))destinations.set(path,gid);
       folderBranches.set(gid,destinations.get(path));
     }
+    sourceFilter="all";sourceSelected.clear();
     selected=new Set(data.layout.filter(row=>!row.skip).map(row=>row.id));
     layout=new Map(originalLayout);
     layoutReady=true;
-    const initIds=data.files.filter(f=>f.group&&selected.has(f.id)).map(f=>f.id);
+    const initIds=data.files.filter(f=>f.group&&reviewSelection().has(f.id)).map(f=>f.id);
     layoutKey=data.generation+"/"+initIds.join(",");
     tierFilter="all";
     sourceFilter="all";
@@ -420,14 +425,14 @@ function render(){
   else flow();
 }
 function editableIds(){
-  const ids=visibleFiles().filter(f=>selected.has(f.id)).map(f=>f.id);
+  const ids=visibleFiles().filter(f=>reviewSelection().has(f.id)).map(f=>f.id);
   // Source review requires an explicit check; an inspector opened earlier must
   // never become an implicit confirmation for a different KakaoTalk photo.
   if(sourceFilter!=="all")return ids;
-  return ids.length?ids:activeId!==null?[activeId]:[];
+  return ids.length?ids:visibleFiles().some(f=>f.id===activeId)?[activeId]:[];
 }
 function moveCandidates(){
-  return visibleFiles().filter(f=>f.group&&selected.has(f.id));
+  return visibleFiles().filter(f=>f.group&&reviewSelection().has(f.id));
 }
 function updateReviewBar(){
   const candidates=moveCandidates();
@@ -478,11 +483,11 @@ function reviewIcon(ext){
 function fileBranch(f){
   const move=layout.get(f.id)||originalLayout.get(f.id);
   const isDup=move&&(move.mode==="trash"||move.mode==="delete");
-  const reason=!move?f.note:!selected.has(f.id)?"선택 제외":move.skip;
+  const reason=!move?f.note:!reviewSelection().has(f.id)?"선택 제외":move.skip;
   const destination=move?move.target:"원래 위치 유지";
   const repName=destination.split(/[\\/]/).pop()||destination;
   const targetText=reason||(isDup?"대표: "+repName:parentPath(destination));
-  return '<div class="branch-file"><input type="checkbox" data-check="'+f.id+'" aria-label="'+esc(f.name)+' 선택" '+(selected.has(f.id)?"checked":"")+'>'+
+  return '<div class="branch-file"><input type="checkbox" data-check="'+f.id+'" aria-label="'+esc(f.name)+' 선택" '+(reviewSelection().has(f.id)?"checked":"")+'>'+
     '<button class="search-name" data-entry="file" data-id="'+f.id+'" aria-label="'+esc(f.name)+' 파일 열기">'+reviewIcon(f.ext)+'<span class="entry-text" title="'+esc(f.name)+'">'+esc(f.name)+'</span></button>'+
     '<span class="review-path" title="'+esc(f.path)+'">'+esc(parentPath(f.path))+'</span>'+
     '<span class="review-path'+(reason?' hold-reason':'')+'" title="'+esc([isDup?"대표 파일: "+destination:destination,reason].filter(Boolean).join("\n"))+'">'+
@@ -529,7 +534,7 @@ function paintTree(){
     if(tierFilter!=="all"&&branchTier!==tierFilter)continue;
     node.dataset.tree=id;node.open=expanded.has(id);
     const folderPath=isDup?"":destination?parentPath(destination.target):"";
-    const count=members.filter(f=>layout.has(f.id)&&selected.has(f.id)&&!layout.get(f.id).skip).length;
+    const count=members.filter(f=>layout.has(f.id)&&reviewSelection().has(f.id)&&!layout.get(f.id).skip).length;
     const folderTitle=isDup?g.title:destination?folderPath.split(/[\\/]/).pop()||folderPath:"미분류";
     const baseKind=!g?"원래 위치 유지":destination?.mode==="existing"?"기존 폴더":"새 폴더";
     const kind=isDup?'<span class="tier-badge tier-duplicate">중복</span>':isCat?'<span class="tier-badge tier-category">종류</span> '+baseKind:baseKind;
@@ -545,12 +550,12 @@ function paintTree(){
     if(g){
       node.querySelector("summary").title=isDup?dupAction:folderPath;
       const box=node.querySelector("[data-folder-check]");
-      const selectedCount=members.filter(f=>selected.has(f.id)).length;
+      const selectedCount=members.filter(f=>reviewSelection().has(f.id)).length;
       box.checked=selectedCount===members.length;
       box.indeterminate=selectedCount>0&&selectedCount<members.length;
       box.disabled=busy;
       box.onchange=()=>{
-        for(const f of members){if(box.checked)selected.add(f.id);else selected.delete(f.id);}
+        for(const f of members){if(box.checked)reviewSelection().add(f.id);else reviewSelection().delete(f.id);}
         rows();
       };
     }
@@ -567,7 +572,7 @@ function paintTree(){
   if(!visible.length)tree.textContent="표시할 파일이 없습니다.";
   tree.scrollTop=position;
   markSelection();
-  const checked=visible.filter(f=>selected.has(f.id)).length;
+  const checked=visible.filter(f=>reviewSelection().has(f.id)).length;
   $("#all-check").checked=visible.length>0&&checked===visible.length;
   $("#all-check").indeterminate=checked>0&&checked<visible.length;
   document.querySelectorAll('[data-file-edit],[data-action="groupMenu"]').forEach(b=>b.disabled=busy||!editableIds().length);
@@ -627,7 +632,7 @@ async function applyRename(button,title,prepared){
     renameSearchPaths(result);
     if(result.refresh&&data){
       const translate=p=>p===result.old?result.path:p.startsWith(result.old+"\\")?result.path+p.slice(result.old.length):p;
-      const checked=new Set(data.files.filter(f=>selected.has(f.id)).map(f=>translate(f.path)));
+      const checked=new Set(data.files.filter(f=>reviewSelection().has(f.id)).map(f=>translate(f.path)));
       const openPaths=new Set(data.files.filter(f=>expanded.has(folderBranches.get(f.group)||"hold")).map(f=>translate(f.path)));
       const before=data;
       await scan({...options,roots:result.roots},false);
@@ -1165,8 +1170,8 @@ document.addEventListener("click",async e=>{
       $('[data-file="'+id+'"]')?.scrollIntoView({block:"nearest"});return;
     }
     if(d.check!==undefined||el.id==="all-check"){
-      if(el.id==="all-check")visibleFiles().forEach(f=>el.checked?selected.add(f.id):selected.delete(f.id));
-      else if(el.checked)selected.add(+d.check);else selected.delete(+d.check);rows();return;
+      if(el.id==="all-check")visibleFiles().forEach(f=>el.checked?reviewSelection().add(f.id):reviewSelection().delete(f.id));
+      else if(el.checked)reviewSelection().add(+d.check);else reviewSelection().delete(+d.check);rows();return;
     }
     if(d.file!==undefined)return await detail(+d.file);
     if(d.edit)return await editForm(d.edit,d.group||null);

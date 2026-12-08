@@ -103,6 +103,37 @@ class PhotoLocationTests(unittest.TestCase):
         study = analyze(self.root, deep=False, universal=False)
         self.assertFalse(any(g.title_kind == "location" for g in study.groups))
 
+    def test_modified_exif_date_is_not_capture_time(self):
+        for index in range(3):
+            name = f"KakaoTalk_20261001_12000000{index}.jpg"
+            data = bytearray(jpeg_with_exif(37.5665, 126.9780, datetime(2026, 10, index + 1), marker=name.encode()))
+            # Replace the ExifIFD pointer with an IFD0 DateTime tag. The existing
+            # date payload is reused; DateTimeOriginal is now unreachable.
+            pos = 12 + 8 + 2 + 12
+            struct.pack_into("<HHII", data, pos, 0x0132, 2, 20, 158)
+            path = self.root / name
+            path.write_bytes(data)
+            self.assertIsNone(_read_exif(path)[2])
+        study = analyze(self.root, deep=False, universal=False)
+        self.assertFalse(any(g.title_kind == "location" for g in study.groups))
+
+    def test_exact_seven_days_and_over_seven_days(self):
+        for hour, expected in ((6, 1), (18, 0)):
+            with self.subTest(last_hour=hour):
+                self.photo("a.jpg", shot=datetime(2026, 10, 1, 6))
+                self.photo("b.jpg", shot=datetime(2026, 10, 4, 6))
+                self.photo("c.jpg", shot=datetime(2026, 10, 8, hour))
+                study = analyze(self.root, deep=False, universal=False)
+                self.assertEqual(sum(g.title_kind == "location" for g in study.groups), expected)
+
+    def test_older_single_photo_does_not_hide_valid_later_window(self):
+        for day in (1, 7, 9, 10):
+            self.photo(f"KakaoTalk_202610{day:02}_060000001.jpg", shot=datetime(2026, 10, day, 6))
+        study = analyze(self.root, deep=False, universal=False)
+        location = [g for g in study.groups if g.title_kind == "location"]
+        self.assertEqual(len(location), 1)
+        self.assertEqual({f.name for f in location[0].members}, {f"KakaoTalk_202610{day:02}_060000001.jpg" for day in (7, 9, 10)})
+
     def test_generated_kakao_names_group_only_with_location_evidence(self):
         names = ("KakaoTalk_20261003_120000001.jpg",
                  "KakaoTalk_20261003_120100002.jpg",

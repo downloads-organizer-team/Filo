@@ -16,6 +16,8 @@ class KakaoFilenameNoiseTests(TestCase):
     def test_generated_prefix_does_not_supply_topic_year_or_sequence(self):
         for name in ("KakaoTalk_20260327_160902169.jpg",
                      "KakaoTalk_2026111111111.jpg",
+                     "KakaoTalk_20260327_160902169 - 복사본 - 복사본.jpg",
+                     "KakaoTalk_20260327_160902169 - copy - copy (2).jpg",
                      "KakaoTalk_20260518_105023927_03.jpg",
                      "KakaoTalk_20261103_142938809 - 복사본.png"):
             f = SimpleNamespace(path=Path(name), number=None)

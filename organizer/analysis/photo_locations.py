@@ -7,7 +7,7 @@ outside its coverage unclassified instead of guessing a nearby city.
 from __future__ import annotations
 
 from collections import defaultdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from math import asin, cos, radians, sin, sqrt
 from pathlib import Path
 import struct
@@ -113,7 +113,7 @@ def _exif_info(payload: bytes):
     if lat is None or lon is None or not (-90 <= lat <= 90 and -180 <= lon <= 180):
         return None
     shot = None
-    for entries, tag in ((exif, 0x9003), (root, 0x0132)):
+    for entries, tag in ((exif, 0x9003),):
         for entry_tag, kind, _, raw, _ in entries:
             if entry_tag == tag and kind == 2:
                 try:
@@ -215,14 +215,16 @@ def assign_photo_locations(study, stop=lambda: None, status=lambda text: None):
         stop()
         entries.sort(key=lambda row: (row[0], str(row[1].path).casefold()))
         runs = []
-        current = []
-        for shot, file in entries:
-            if current and (shot - current[0][0]).days > MAX_TRIP_DAYS:
-                runs.append(current)
-                current = []
-            current.append((shot, file))
-        if current:
-            runs.append(current)
+        start = end = 0
+        while start < len(entries):
+            while end < len(entries) and entries[end][0] - entries[start][0] <= timedelta(days=MAX_TRIP_DAYS):
+                end += 1
+            if end - start >= MIN_UNIQUE:
+                runs.append(entries[start:end])
+                start = end
+            else:
+                # Retry the tail of an undersized window with a later start.
+                start += 1
         for run in runs:
             members = [file for _, file in run]
             if len(members) < MIN_UNIQUE:
