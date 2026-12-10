@@ -18,7 +18,8 @@
 
 | 구성 요소 | 버전 / 출처 | 라이선스 | 설치본 내 고지 파일 |
 | --- | --- | --- | --- |
-| **Electron** (+ Chromium, Node.js) | 45.3.3 ([electron/electron](https://github.com/electron/electron/releases/tag/v45.3.3)) | MIT (Electron) · Chromium/Node.js 각 오픈소스 라이선스 | `runtime/LICENSE`, `runtime/LICENSES.chromium.html` |
+| **Tauri v2** (+ Rust 크레이트) | 2.x ([tauri-apps/tauri](https://github.com/tauri-apps/tauri)) | MIT OR Apache-2.0 | `src-tauri/Cargo.toml` · `src-tauri/Cargo.lock` |
+| **Microsoft Edge WebView2** (OS 시스템 런타임) | Evergreen Runtime (Windows 10/11 시스템 구성 요소) | Microsoft Software License Terms | 앱에 번들되지 않으며 OS 내장 런타임을 사용 |
 | **Python (Windows embeddable)** | 3.13.14 ([python.org](https://www.python.org/downloads/release/python-31314/)) | Python Software Foundation License Version 2 (OpenSSL · SQLite · libffi 등 번들 구성 요소 고지 포함) | `python/LICENSE.txt` |
 
 ## 참고 사항

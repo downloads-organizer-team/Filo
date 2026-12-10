@@ -74,25 +74,76 @@ ExitSetupMessage=아직 설치가 끝나지 않았어요. 지금 닫으면 {#App
 
 [CustomMessages]
 LaunchProgram=지금 %1 실행하기
+InstallingWebView2=Microsoft Edge WebView2 런타임을 설치하는 중...
 
 [Files]
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
+#ifdef WebView2Bootstrapper
+Source: "{#WebView2Bootstrapper}"; DestDir: "{tmp}"; Flags: deleteafterinstall; Check: NeedsWebView2Runtime
+#endif
 
 [InstallDelete]
+; Clean up the v1.0–v1.3 Electron runtime (~310 MiB) on in-place upgrades to v1.4+
+Type: filesandordirs; Name: "{app}\runtime"
 Type: files; Name: "{userprograms}\다운로드 정리\다운로드 정리.lnk"; Check: OwnsLegacyShortcut
 Type: dirifempty; Name: "{userprograms}\다운로드 정리"
 
 [Icons]
-Name: "{group}\{#AppName}"; Filename: "{app}\runtime\organizer.exe"; WorkingDir: "{app}"; AppUserModelID: "DownloadsOrganizer.Filo"; IconFilename: "{app}\desktop\assets\downloads.ico"
+Name: "{group}\{#AppName}"; Filename: "{app}\Filo.exe"; WorkingDir: "{app}"; AppUserModelID: "DownloadsOrganizer.Filo"; IconFilename: "{app}\desktop\assets\downloads.ico"
 
 [Run]
-Filename: "{app}\runtime\organizer.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
-
+#ifdef WebView2Bootstrapper
+Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"; StatusMsg: "{cm:InstallingWebView2}"; Flags: runhidden waituntilterminated; Check: NeedsWebView2Runtime
+#endif
+Filename: "{app}\Filo.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 [Code]
+function HasWebView2Version(RootKey: Integer; const SubKey: String): Boolean;
+var
+  Ver: String;
+begin
+  Result := RegQueryStringValue(RootKey, SubKey, 'pv', Ver) and (Ver <> '') and (Ver <> '0.0.0.0');
+end;
+
+function HasWebView2Runtime: Boolean;
+const
+  WebView2Key32 = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Key64 = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+begin
+  Result :=
+    HasWebView2Version(HKEY_LOCAL_MACHINE, WebView2Key32) or
+    HasWebView2Version(HKEY_LOCAL_MACHINE, WebView2Key64) or
+    HasWebView2Version(HKEY_CURRENT_USER, WebView2Key64);
+end;
+
+function NeedsWebView2Runtime: Boolean;
+begin
+  Result := not HasWebView2Runtime;
+end;
+
+function InitializeSetup: Boolean;
+var
+  ErrCode: Integer;
+begin
+  Result := True;
+#ifndef WebView2Bootstrapper
+  if NeedsWebView2Runtime then
+  begin
+    if MsgBox(
+      '이 PC(Windows 10)에 Microsoft Edge WebView2 런타임이 설치되어 있지 않습니다.' + #13#10 +
+      'Filo 1.4는 경량 실행을 위해 Windows 기본 WebView2 런타임을 사용합니다.' + #13#10#13#10 +
+      '공식 Microsoft WebView2 다운로드 페이지를 열고 설치를 계속할까요?',
+      mbConfirmation, MB_YESNO) = IDYES then
+    begin
+      ShellExec('open', 'https://go.microsoft.com/fwlink/p/?LinkId=2124703', '', '', SW_SHOWNORMAL, ewNoWait, ErrCode);
+    end;
+  end;
+#endif
+end;
+
 function OwnsLegacyShortcut: Boolean;
 var
-  Link: String;
+  Link, Target: String;
   Shell, Shortcut: Variant;
 begin
   Result := False;
@@ -101,7 +152,10 @@ begin
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(Link);
-    Result := CompareText(Shortcut.TargetPath, ExpandConstant('{app}\runtime\organizer.exe')) = 0;
+    Target := Shortcut.TargetPath;
+    Result :=
+      (CompareText(Target, ExpandConstant('{app}\runtime\organizer.exe')) = 0) or
+      (CompareText(Target, ExpandConstant('{app}\Filo.exe')) = 0);
   except
     Log('Could not verify legacy shortcut ownership.');
   end;

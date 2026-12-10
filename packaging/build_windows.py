@@ -1,9 +1,9 @@
-"""Build the Windows installer from a Git checkout, official runtime ZIPs and Inno Setup 6.
+"""Build the Windows installer or MSIX stage from a Git checkout, Tauri v2 binary, Python embeddable ZIP, and Inno Setup 6.
 
-    python packaging/build_windows.py --electron electron-v45.3.3-win32-x64.zip \
-        --python-embed python-3.13.14-embed-amd64.zip --iscc ISCC.exe --output dist
+    python packaging/build_windows.py --python-embed python-3.13.14-embed-amd64.zip \
+        --iscc ISCC.exe --output dist
 
-The version comes from desktop/package.json. Stage new application files before building.
+The version comes from desktop/package.json (and src-tauri/tauri.conf.json). Stage new application files before building.
 """
 import argparse
 import hashlib
@@ -17,7 +17,6 @@ from zipfile import ZipFile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-ELECTRON_SHA256 = "49dd2d3875944f08de03d34595cd30093c588b9edcabb41a0ac481028a3a5a8a"
 PYTHON_SHA256 = "90b4e5b9898b72d744650524bff92377c367f44bd5fbd09e3148656c080ad907"
 
 
@@ -37,9 +36,13 @@ def stage_application(stage):
             continue
         path = Path(name)
         module = path.parts[0] == "organizer" and path.parts[:2] != ("organizer", "legacy") and path.suffix == ".py"
-        asset = path.parts[0] in {"desktop", "vendor"} or name in {
-            "organizer/analysis/terms.json", "demo.zip", "icons/brand.png",
-            "LICENSE", "THIRD_PARTY_LICENSES.md",
+        asset = path.parts[0] == "vendor" or name in {
+            "desktop/assets/downloads.ico",
+            "organizer/analysis/terms.json",
+            "demo.zip",
+            "icons/brand.png",
+            "LICENSE",
+            "THIRD_PARTY_LICENSES.md",
         }
         if module or asset:
             target = stage / path
@@ -47,42 +50,76 @@ def stage_application(stage):
             shutil.copyfile(ROOT / path, target)
 
 
+def resolve_tauri_exe(explicit: Path | None, build_if_missing: bool) -> Path:
+    if explicit is not None:
+        exe = explicit.resolve()
+        if not exe.is_file():
+            raise FileNotFoundError(f"Tauri executable not found: {exe}")
+        return exe
+    candidate = ROOT / "src-tauri" / "target" / "release" / "Filo.exe"
+    if build_if_missing or not candidate.is_file():
+        subprocess.run(
+            ["cargo", "build", "--release", "--manifest-path", str(ROOT / "src-tauri" / "Cargo.toml")],
+            cwd=ROOT,
+            check=True,
+        )
+    if not candidate.is_file():
+        raise FileNotFoundError(f"Expected built Tauri executable at {candidate}")
+    return candidate
+
+
+def populate_stage(stage: Path, tauri_exe: Path, python_embed: Path) -> str:
+    stage_application(stage)
+    package = json.loads((ROOT / "desktop" / "package.json").read_bytes())
+    version = package["version"]
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError(f"Expected a numeric release version, got {version}")
+    shutil.copyfile(tauri_exe, stage / "Filo.exe")
+    embedded = stage / "python"
+    unpack_runtime(python_embed, PYTHON_SHA256, embedded)
+    (embedded / "python313._pth").write_text("python313.zip\n.\n..\n", encoding="ascii")
+    return version
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--electron", required=True, type=Path, help="Official Electron 45.3.3 Windows x64 ZIP")
     parser.add_argument("--python-embed", required=True, type=Path, help="Official Python 3.13.14 AMD64 embeddable ZIP")
+    parser.add_argument("--tauri-exe", type=Path, default=None, help="Pre-built Filo.exe from src-tauri/target/release")
+    parser.add_argument("--rebuild-tauri", action="store_true", help="Force `cargo build --release` before staging")
+    parser.add_argument("--webview2-bootstrapper", type=Path, default=None,
+                        help="Optional MicrosoftEdgeWebview2Setup.exe to embed for Windows 10 systems without WebView2")
     parser.add_argument("--iscc", default="ISCC.exe", help="Inno Setup 6 compiler path or command on PATH")
-    parser.add_argument("--rcedit", default="rcedit-x64.exe", help="Electron rcedit for the launcher icon and version information")
+    parser.add_argument("--msix-stage", type=Path, default=None,
+                        help="If set, populate an MSIX staging directory (with Assets and AppxManifest.template.xml) instead of running Inno Setup")
     parser.add_argument("--output", required=True, type=Path, help="Directory for the setup executable")
     args = parser.parse_args()
+
+    tauri_exe = resolve_tauri_exe(args.tauri_exe, args.rebuild_tauri)
+
+    if args.msix_stage is not None:
+        msix_stage = args.msix_stage.resolve()
+        if msix_stage.exists():
+            shutil.rmtree(msix_stage)
+        msix_stage.mkdir(parents=True, exist_ok=True)
+        version = populate_stage(msix_stage, tauri_exe, args.python_embed)
+        shutil.copytree(ROOT / "packaging" / "msix" / "Assets", msix_stage / "Assets")
+        shutil.copyfile(ROOT / "packaging" / "msix" / "AppxManifest.template.xml", msix_stage / "AppxManifest.xml")
+        print(f"MSIX stage ready ({version}): {msix_stage}")
+        return
+
     output = args.output.resolve()
     output.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output, prefix="installer-build-") as temporary:
         stage = Path(temporary)
-        stage_application(stage)
-        package = json.loads((stage / "desktop/package.json").read_bytes())
-        version = package["version"]
-        if not re.fullmatch(r"\d+\.\d+\.\d+", version):
-            raise ValueError(f"Expected a numeric release version, got {version}")
-        runtime = stage / "runtime"
-        unpack_runtime(args.electron, ELECTRON_SHA256, runtime)
-        executable = runtime / "organizer.exe"
-        (runtime / "electron.exe").rename(executable)
-        subprocess.run([args.rcedit, str(executable), "--set-icon", str(stage / "desktop/assets/downloads.ico"),
-                        "--set-version-string", "ProductName", package["productName"],
-                        "--set-version-string", "FileDescription", package["productName"],
-                        "--set-file-version", version, "--set-product-version", version], check=True)
-        (runtime / "resources/default_app.asar").unlink()
-        launcher = runtime / "resources/app"
-        launcher.mkdir()
-        package["main"] = "launch.cjs"
-        (launcher / "package.json").write_text(json.dumps(package, ensure_ascii=False), encoding="utf-8")
-        (launcher / "launch.cjs").write_text('require("../../../desktop/main.cjs");\n', encoding="ascii")
-        embedded = stage / "python"
-        unpack_runtime(args.python_embed, PYTHON_SHA256, embedded)
-        (embedded / "python313._pth").write_text("python313.zip\n.\n..\n", encoding="ascii")
-        subprocess.run([args.iscc, "/Qp", f"/DAppVersion={version}", f"/DStage={stage}", f"/O{output}",
-                        str(ROOT / "packaging/windows.iss")], check=True)
+        version = populate_stage(stage, tauri_exe, args.python_embed)
+        iscc_cmd = [args.iscc, "/Qp", f"/DAppVersion={version}", f"/DStage={stage}", f"/O{output}"]
+        if args.webview2_bootstrapper is not None:
+            bootstrapper = args.webview2_bootstrapper.resolve()
+            if not bootstrapper.is_file():
+                raise FileNotFoundError(f"WebView2 bootstrapper not found: {bootstrapper}")
+            iscc_cmd.append(f"/DWebView2Bootstrapper={bootstrapper}")
+        iscc_cmd.append(str(ROOT / "packaging" / "windows.iss"))
+        subprocess.run(iscc_cmd, check=True)
     installer = output / f"Filo-{version}-Setup-x64.exe"
     with installer.open("rb") as stream:
         print(f"{installer}\nSHA-256 {hashlib.file_digest(stream, 'sha256').hexdigest()}")

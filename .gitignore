@@ -13,3 +13,6 @@ __pycache__/
 /History/
 /BrowserBridge/
 /download-settings.json
+/src-tauri/target/
+/src-tauri/gen/
+/dist/

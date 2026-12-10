@@ -61,7 +61,7 @@ try {
 <button type="button" data-mode="system" aria-label="시스템" title="시스템"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><rect x="2.5" y="3" width="15" height="10.5" rx="1.6"/><path d="M10 13.5V17m-4 0h8"/></svg></button><button type="button" data-mode="light" aria-label="라이트" title="라이트"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><circle cx="10" cy="10" r="3.4"/><path d="M10 1.5v2m0 13v2m8.5-8.5h-2m-13 0h-2m14.5-6-1.4 1.4m-9.2 9.2L4 16m12 0-1.4-1.4m-9.2-9.2L4 4"/></svg></button><button type="button" data-mode="dark" aria-label="다크" title="다크"><svg viewBox="0 0 20 20" aria-hidden="true" focusable="false"><path d="M16.9 12.6A7.5 7.5 0 0 1 7.4 3.1a7.5 7.5 0 1 0 9.5 9.5Z"/></svg></button>
 </div><a class="source-nav" href="#sources"><svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="m8 7-5 5 5 5m8-10 5 5-5 5m-3-13-2 16"/></svg>소스 인덱스</a></div></div></header>
 <div class="shell">
-<aside class="toc"><p class="toc-head">이 문서에서</p><nav aria-label="문서 목차"><a href="#overview" aria-current="location">전체 흐름</a><a href="#principles">정리 원칙</a><a href="#architecture">앱 전체 구조</a><a href="#distribution">설치와 내장 검색</a><a href="#identity">고유 파일과 사본 판정</a><a href="#timing">검색·정리 실측</a><a href="#grouping">분류 방식별 검증</a><a href="#moves">이동과 복원</a><a href="#sources">소스 인덱스</a></nav><span class="repo">v1.2.0 · Windows x64<br>Electron · Python 3.13</span></aside>
+<aside class="toc"><p class="toc-head">이 문서에서</p><nav aria-label="문서 목차"><a href="#overview" aria-current="location">전체 흐름</a><a href="#principles">정리 원칙</a><a href="#architecture">앱 전체 구조</a><a href="#distribution">설치와 내장 검색</a><a href="#identity">고유 파일과 사본 판정</a><a href="#timing">검색·정리 실측</a><a href="#grouping">분류 방식별 검증</a><a href="#moves">이동과 복원</a><a href="#sources">소스 인덱스</a></nav><span class="repo">v1.4.0 · Windows x64<br>Tauri v2 · Python 3.13</span></aside>
 <main>
 <section id="overview">
 <div class="hero"><div class="crumb">개발 가이드 <span>/</span> 분석 엔진</div><h1>파일 정리 워크플로우</h1><p><strong>파일 정리하기</strong>는 설정 창을 엽니다. <strong>분석 시작</strong>부터 엔진이 파일을 읽고,<br class="wide-break"> <strong>파일 이동</strong>을 누르면 선택한 파일의 경로가 바뀝니다.</p></div>
@@ -229,19 +229,19 @@ try {
 </ul></section>
 <section id="architecture" class="section"><h2>앱 전체 구조</h2>
 <p class="lead">화면은 사용자 입력을 받고 Python 서비스는 요청을 분배합니다. 파일 검색은 앱에 포함된 Everything 엔진을 사용합니다. 처음 실행하면 엔진이 검색용 색인을 만듭니다. 파일 정리는 선택한 폴더의 파일을 직접 읽습니다.</p>
-<div class="stack-scroll" tabindex="0" aria-label="앱 전체 구조도"><picture><source media="(prefers-color-scheme: dark)" srcset="filo-stack-dark.png"><img src="filo-stack.png" alt="Filo v1.3.2 시스템 아키텍처 구조도" style="display:block;width:100%;height:auto;border-radius:10px"></picture></div>
-<p class="note"><a href="filo-stack.png">구조도 원본 열기</a> · <a href="filo-stack-dark.png">다크 모드</a> · <a href="https://github.com/caru-ini/stack-diagram">stack-diagram</a> · 아이콘 svgl, Devicon 및 Filo</p>
+<div class="stack-scroll" tabindex="0" aria-label="앱 전체 구조도"><img src="filo-stack.png" alt="Filo v1.4.0 시스템 아키텍처 구조도" style="display:block;width:100%;height:auto;border-radius:10px"></div>
+<p class="note"><a href="filo-stack.png">구조도 원본 열기</a> · 프론트엔드·셸(Tauri v2 / WebView2) → 백엔드 코어(Python 3.13 / Everything 1.5) → OS·로컬 저장소</p>
 <table><thead><tr><th>경로</th><th>코드에서 따라가기</th></tr></thead><tbody>
-<tr><td>화면과 서비스</td><td><code>desktop/preload.cjs</code>가 화면의 호출을 Electron IPC로 전달합니다. <code>main.cjs</code>는 Python 자식 프로세스와 한 줄씩 JSON을 주고받고, 분석 진행 상태를 화면으로 보냅니다.</td></tr>
-<tr><td>대상 범위</td><td>파일 검색은 현재 계정으로 읽을 수 있는 로컬 고정 드라이브에서 이름을 찾아 최대 200개 경로를 표시합니다. 파일 정리는 선택한 원본 폴더 바로 아래만 수집합니다. 여러 원본을 합쳐 분석 대상이 3,000개를 넘으면 분석을 중단합니다.</td></tr><tr><td>검색과 열기</td><td><code>file_search.py</code>의 검색 프로세스가 SDK를 통해 앱 전용 Everything 인스턴스에서 이름과 경로를 조회합니다. 이름을 더블클릭하면 Electron 메인 프로세스가 결과 ID를 경로로 바꿔 Windows 셸에 열기를 요청합니다.</td></tr>
+<tr><td>화면과 서비스</td><td><code>desktop/bridge.js</code>가 화면의 호출을 Tauri v2 인프로세스 IPC로 전달합니다. <code>src-tauri/src/lib.rs</code>와 <code>python.rs</code>는 Python 자식 프로세스와 한 줄씩 JSON을 주고받고, 분석 진행 상태(<code>scan-status</code>)를 WebView2 화면으로 보냅니다.</td></tr>
+<tr><td>대상 범위</td><td>파일 검색은 현재 계정으로 읽을 수 있는 로컬 고정 드라이브에서 이름을 찾아 최대 200개 경로를 표시합니다. 파일 정리는 선택한 원본 폴더 바로 아래만 수집합니다. 여러 원본을 합쳐 분석 대상이 3,000개를 넘으면 분석을 중단합니다.</td></tr><tr><td>검색과 열기</td><td><code>file_search.py</code>의 검색 프로세스가 SDK를 통해 앱 전용 Everything 인스턴스에서 이름과 경로를 조회합니다. 이름을 더블클릭하면 Tauri v2 Rust 셸이 결과 ID를 경로로 바꿔 Windows 셸(<code>ShellExecuteW</code>)에 열기를 요청하며, 파일 아이콘은 <code>SHGetFileInfoW</code>로 추출·캐시합니다.</td></tr>
 <tr><td>분석과 추천</td><td><code>scanner.py</code>가 파일을 수집하고 <code>eligibility.py</code>가 사전 지문과 병렬 SHA-256으로 사본을 확인합니다. <code>engine.py</code>는 파일명·시간 세션·Windows <code>Zone.Identifier</code> 출처·선택적 문서 본문(<code>pypdf</code>)과 <code>feedback.py</code>(SQLite)의 기존 분류 수정을 함께 반영합니다.</td></tr>
 <tr><td>디스크 변경</td><td>이동을 확정하면 <code>storage.py</code>가 Append-only WAL 저널(<code>.wal</code>)에 상태 전이를 선행 기록하며 파일을 옮기고, 배치 종료 시 <code>History/*.json</code>으로 컴팩션합니다. 실행 중 취소 자동 롤백과 복원 모두 이 이력을 사용하며, 기존 항목의 이름 변경은 <code>entry_names.py</code>가 처리합니다.</td></tr>
 </tbody></table></section>
 <section class="section" id="distribution"><h2>설치와 내장 검색</h2>
-<p class="lead">v1.2.0은 Windows x64용 설치판입니다. 사용자가 시작 메뉴에서 <strong>다운로드 정리</strong>를 열면 앱이 전용 Everything 인스턴스를 시작합니다. 관리자 권한과 별도의 Everything 설치는 필요 없습니다.</p>
+<p class="lead">v1.4.0은 Windows x64용 경량 설치판(Inno Setup 및 MS Store MSIX)입니다. OS 내장 WebView2 런타임을 활용해 Electron/Chromium 번들을 제거했으며, 사용자가 시작 메뉴에서 <strong>Filo</strong>를 열면 앱이 전용 Everything 인스턴스를 시작합니다. 관리자 권한과 별도의 Everything 설치는 필요 없습니다.</p>
 <div class="table-wrap"><table><thead><tr><th>시점</th><th>앱의 동작</th></tr></thead><tbody>
-<tr><td>설치</td><td>Inno Setup이 Electron 45.3.3, Python 3.13.14, 검색 엔진, SDK를 <code>%LOCALAPPDATA%\Programs\Downloads Organizer</code>에 설치하고 시작 메뉴에 바로가기를 만듭니다.</td></tr>
-<tr><td>첫 실행</td><td>Electron이 Python 서비스를 엽니다. 검색 작업자가 앱 전용 인스턴스에 연결을 시도하고, 연결할 수 없으면 포함된 <code>Everything.exe</code>를 실행합니다. 엔진은 현재 계정이 읽을 수 있는 로컬 고정 드라이브에서 파일·폴더 이름을 색인합니다.</td></tr>
+<tr><td>설치</td><td>Inno Setup이 경량 Tauri v2 실행 파일(<code>Filo.exe</code>), Python 3.13.14 임베디드 런타임, 검색 엔진, SDK를 <code>%LOCALAPPDATA%\Programs\Filo</code>에 설치하고 시작 메뉴에 바로가기를 만듭니다. v1.x에서 업그레이드할 때는 구 <code>runtime\</code>(Electron) 폴더를 자동 정리하며, Windows 10 환경에 WebView2 런타임이 없으면 설치를 안내하거나 부트스트래퍼로 자동 설치합니다.</td></tr>
+<tr><td>첫 실행</td><td><code>Filo.exe</code>가 OS 내장 WebView2 화면과 Python 서비스를 엽니다. 검색 작업자가 앱 전용 인스턴스에 연결을 시도하고, 연결할 수 없으면 포함된 <code>Everything.exe</code>를 실행합니다. 엔진은 현재 계정이 읽을 수 있는 로컬 고정 드라이브에서 파일·폴더 이름을 색인합니다.</td></tr>
 <tr><td>검색</td><td>SDK가 색인 준비 상태를 확인합니다. 준비 중에는 화면이 마지막 검색어를 재시도합니다. 준비되면 이름에 입력한 문자열이 포함된 경로를 최대 200개 표시합니다.</td></tr>
 <tr><td>종료·재실행</td><td>앱을 닫으면 검색 작업자가 전용 엔진에 종료를 요청합니다. 설정과 색인은 <code>%LOCALAPPDATA%\MoaFileReview\Search</code>에 남습니다. 다음 실행에서는 저장된 색인을 열고 앱이 닫혀 있던 동안의 변경을 다시 확인합니다.</td></tr>
 </tbody></table></div>
