@@ -60,7 +60,10 @@ try {
                     $step = "recognize"
                     $result = Await ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
                     $text = ($result.Lines | ForEach-Object { $_.Text }) -join "`n"
-                    if ($english -and ([regex]::Matches($text, "[\uAC00-\uD7A3]")).Count -lt 3) {
+                    # Read again in English only when the Korean pass saw Latin letters but almost no Hangul,
+                    # so photos without any text are not recognized twice.
+                    if ($english -and ([regex]::Matches($text, "[\uAC00-\uD7A3]")).Count -lt 3 -and
+                        ([regex]::Matches($text, "[A-Za-z]")).Count -ge 6) {
                         $step = "recognize-en"
                         $second = Await ($english.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
                         $text = ($second.Lines | ForEach-Object { $_.Text }) -join "`n"
