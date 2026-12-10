@@ -9,7 +9,7 @@ from threading import Event, Lock, Thread
 from typing import Literal, overload
 from uuid import uuid4
 
-from organizer.analysis import engine
+from organizer.analysis import engine, readers
 from organizer.analysis.scan_progress import ScanProgress, TaskProgress, item_work
 from organizer.files import feedback
 from organizer.files import storage
@@ -218,11 +218,13 @@ class Desktop:
         evidence=f.evidence
         if f.group and f.group.title_note and f.group.title_note!=f.note:
             evidence=f.group.title_note+"\n"+(evidence or "")
+        archive_entries,archive_total,archive_truncated=readers.read_zip_preview(f)
         return dict(note=f.note,evidence=evidence,normalized=f.normalized,sequence=f.sequence,
                     versions=f.versions,tokens=f.tokens,roles=f.roles,path=str(f.path),
                     created=clock(f.created),modified=clock(f.modified),excerpt=f.excerpt_status,
                     course=f.download.course_name,page=f.download.page_title,source_page=f.download.source_page,
-                    band=f.first_band)
+                    band=f.first_band,archiveEntries=archive_entries,archiveTotal=archive_total,
+                    archiveTruncated=archive_truncated)
 
     def matrix(self,args):
         start=max(0,int(args.get("start",0)));col=max(0,int(args.get("col",0)))
