@@ -28,6 +28,13 @@ def assign_title(study,group,rules,read_covers=False):
         return
     if group.title_kind=="header" and group.title:
         return
+    events=getattr(study,"photo_events",None)
+    if events and events[group.members[0].index] is not None and len({events[f.index] for f in group.members})==1:
+        if not set.intersection(*(set(study.vectors[f.index].literal) for f in group.members)):
+            from organizer.analysis.photos import title as photo_title
+            group.title,group.title_note=photo_title(group.members)
+            group.title_kind="photos"
+            return
     from organizer.analysis import signals
     found=signals.title(study,group)
     if found:

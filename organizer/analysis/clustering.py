@@ -117,6 +117,8 @@ def supported_pair(study,i,j):
 
 def _extra_pair(study,i,j):
     """Photos taken together, a name pattern, or screenshot text naming a file."""
+    events=getattr(study,"photo_events",None)
+    if events and events[i] is not None and events[i]==events[j]:return True
     from organizer.analysis import signals
     if signals.relation(study,i,j):return True
     return False

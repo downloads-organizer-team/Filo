@@ -50,7 +50,7 @@ def related(study:Study,index:int) -> list[RelatedFile]:
         for key,label in (("activity","같은 활동 이름"),("batch","일괄 다운로드 단서"),("series","연속된 회차와 자료 구성"),
                           ("task","작업명"),("version","버전"),("sequence","번호 패턴"),
                           ("folder","같은 폴더"),("source_page","같은 출처 페이지"),
-                          ("pattern","파일명 패턴 (회차·버전·작업명·앱 저장 시각)")):
+                          ("photo","같은 때 찍은 사진 (촬영 기록)"),("pattern","파일명 패턴 (회차·버전·작업명·앱 저장 시각)")):
             if evidence[key]:signals.append(label)
         if evidence["literal"]>=.2:signals.append("파일명 단어")
         if evidence["semantic"]>=.4:signals.append("관련 용어")

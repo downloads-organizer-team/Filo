@@ -64,6 +64,9 @@ class File:
     digest: str = ""
     hold_reason: str = ""
     duplicate_of: File | None = None
+    taken: float | None = None
+    gps: tuple[float,float] | None = None
+    camera: str = ""
     @property
     def name(self): return self.path.name
     @property
