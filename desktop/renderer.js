@@ -815,7 +815,7 @@ async function detail(id,open=true){
   if(open&&compactDetails.matches)$("#file-inspector").focus();
   try{
     const info=await call("detail",{id});
-    if(version!==detailVersion||data.generation!==generation||!$("#inspector-body"))return;
+    if(version!==detailVersion||data?.generation!==generation||!$("#inspector-body"))return;
     detailInfo=info;renderInspector();
   }catch(e){if(version===detailVersion&&$("#inspector-body"))$("#inspector-body").innerHTML='<div class="empty" role="alert">'+esc(e.message)+btn("retryDetail","다시 시도","arrows-clockwise")+'</div>';}
 }

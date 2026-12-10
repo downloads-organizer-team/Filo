@@ -157,6 +157,11 @@ ipcMain.handle("desktop",async(event,action,args={})=>{
         if(!reviewTypes.has(row.ext))reviewTypes.set(row.ext,row);
       }
     }
+    if(action==="execute" && reply.ok){
+      const r=reply.value;
+      const changed=!r||Array.isArray(r)||!r.cancelled||((r.summary?.moved||0)+(r.summary?.trashed||0)+(r.summary?.deleted||0)+(r.summary?.rollbackFailed||0))>0;
+      if(changed){reviewGeneration="";reviewFiles.clear();reviewFolders.clear();reviewTypes.clear();}
+    }
     if(action==="renameEntry" && reply.ok){
       const {old,path:next,layout,refresh}=reply.value;
       for(const row of searchRows.values()){
