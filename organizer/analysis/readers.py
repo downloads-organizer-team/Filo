@@ -8,6 +8,89 @@ import sys
 import re
 
 LIMIT=2400
+ZIP_MAX_BYTES=256*1024*1024
+ZIP_MAX_SCAN=512
+ZIP_MAX_ENTRIES=64
+ZIP_PREVIEW_LIMIT=12
+ZIP_JUNK_DIRS={"__macosx",".git",".svn"}
+ZIP_JUNK_FILES={".ds_store","thumbs.db","desktop.ini"}
+
+
+def _decode_zip_name(info):
+    name=info.filename
+    if info.flag_bits & 0x800 or name.isascii():
+        return name
+    try:
+        raw=name.encode("cp437")
+    except UnicodeEncodeError:
+        return name
+    for encoding in ("utf-8","cp949"):
+        try:
+            return raw.decode(encoding)
+        except UnicodeDecodeError:
+            continue
+    return name
+
+
+def zip_entries(path,*,limit=ZIP_MAX_ENTRIES):
+    """Read ZIP central-directory entry names without decompressing any member."""
+    entries=[]
+    total=0
+    with ZipFile(path,"r") as archive:
+        infos=archive.infolist()
+        truncated=len(infos)>ZIP_MAX_SCAN
+        for info in infos[:ZIP_MAX_SCAN]:
+            if info.is_dir() or info.filename.endswith(("/","\\")):
+                continue
+            decoded=_decode_zip_name(info).replace("\\","/")
+            if any(ord(ch)<32 for ch in decoded):
+                continue
+            parts=[part.strip() for part in decoded.split("/") if part.strip() and part.strip()!="."]
+            if not parts or any(part==".." for part in parts):
+                continue
+            if any(part.casefold() in ZIP_JUNK_DIRS for part in parts[:-1]):
+                continue
+            leaf=parts[-1]
+            if leaf.casefold() in ZIP_JUNK_FILES or leaf.startswith("._"):
+                continue
+            total+=1
+            if len(entries)<limit:
+                entries.append("/".join(parts))
+    return entries,total,truncated
+
+
+def zip_archive(path):
+    entries,_,_=zip_entries(path,limit=ZIP_MAX_ENTRIES)
+    parts=[]
+    seen=set()
+    length=0
+    for entry in entries:
+        segments=entry.split("/")
+        candidates=list(segments[:-1])
+        leaf=segments[-1]
+        stem=leaf.rsplit(".",1)[0] if "." in leaf else leaf
+        if stem:
+            candidates.append(stem)
+        for token in candidates:
+            key=token.casefold()
+            if key in seen:
+                continue
+            seen.add(key)
+            parts.append(token)
+            length+=len(token)+1
+            if length>=LIMIT:
+                return " ".join(parts)[:LIMIT]
+    return " ".join(parts)[:LIMIT]
+
+
+def read_zip_preview(f,*,limit=ZIP_PREVIEW_LIMIT):
+    """Return bounded central-directory preview entries for the inspector."""
+    if f.ext!="zip" or f.offline or f.size>ZIP_MAX_BYTES:
+        return [],0,False
+    try:
+        return zip_entries(f.path,limit=limit)
+    except Exception:
+        return [],0,False
 def plain(path):
     with path.open("rb") as f:data=f.read(8192)
     enc="utf-16" if data.startswith((b"\xff\xfe",b"\xfe\xff")) else "utf-8-sig"
@@ -180,14 +263,16 @@ def course_cover(members):
         title=""
     return title,source
 
-READERS={"pdf":pdf,**dict.fromkeys(("docx","pptx","xlsx","hwpx"),office),
+READERS={"pdf":pdf,"zip":zip_archive,**dict.fromkeys(("docx","pptx","xlsx","hwpx"),office),
          **dict.fromkeys(("txt","md","csv","tsv","log"),plain)}
 SUPPORTED=set(READERS)
 def read(f):
     if f.ext not in READERS:return "","지원하지 않는 형식"
     if f.offline:return "","오프라인 파일"
+    if f.ext=="zip" and f.size>ZIP_MAX_BYTES:return "","256MiB 크기 한도 초과"
     if f.ext in {"pdf","docx","pptx","xlsx","hwpx"} and f.size>48*1024*1024:return "","48MiB 크기 한도 초과"
     try:text=READERS[f.ext](f.path).strip()
     except Exception as error:
         return "",f"읽기 실패 ({type(error).__name__})"
-    return text,"일부 판독" if text else "판독 가능한 텍스트 없음"
+    status="압축 목록 판독" if f.ext=="zip" else "일부 판독"
+    return text,status if text else "판독 가능한 텍스트 없음"
