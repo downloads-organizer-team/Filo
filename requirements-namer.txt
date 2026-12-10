@@ -1,6 +1,0 @@
-# 선택 기능: 작은 생성형 모델이 파일 내용을 읽고 폴더 이름 짓기
-# 권장: ONNX 모델 (onnxruntime으로 실행, 스마트 앱 컨트롤에 막히지 않음)
-#   python -m pip install -r requirements-ai.txt
-#   powershell -ExecutionPolicy Bypass -File tools\get_namer_model.ps1   (Qwen2.5-0.5B-Instruct, 약 0.5GB)
-# 대안: GGUF 모델 + llama-cpp-python (서명 없는 DLL이라 스마트 앱 컨트롤이 켜진 PC에서는 막힘)
-#   python -m pip install llama-cpp-python --prefer-binary --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/cpu

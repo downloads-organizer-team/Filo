@@ -24,7 +24,7 @@ Filo는 모든 파일 검색·정리 기능을 **사용자 PC 내부에서만** 
 - **삭제 방법:** 사용자는 언제든지 위 로컬 폴더를 직접 삭제하거나 앱을 제거하여 저장된 로컬 데이터를 지울 수 있습니다.
 
 ### 3. 제3자 제공 및 외부 통신
-Filo는 수집하는 개인정보가 없으므로 제3자에게 개인정보를 제공, 공유 또는 판매하지 않습니다. 앱 실행 중 외부 서버와 통신하지 않습니다.
+Filo는 수집하는 개인정보가 없으므로 제3자에게 개인정보를 제공, 공유 또는 판매하지 않습니다. 앱 실행 중 외부 서버와 통신하지 않습니다. 단 하나의 예외는 사용자가 `추가 옵션`에서 **AI 팩 받기**를 직접 누를 때입니다. 이때 PyPI(files.pythonhosted.org)와 npm(registry.npmjs.org)에서 공개된 라이브러리와 AI 모델 파일만 내려받으며, 파일 이름·내용·검색어 등 사용자 데이터는 보내지 않습니다. 받은 모델은 PC 안에서만 실행됩니다.
 
 ### 4. 아동의 개인정보
 Filo는 연령을 불문하고 어떠한 사용자의 개인정보도 수집하지 않습니다.
@@ -56,7 +56,7 @@ Filo performs all file search and organization features strictly **on your local
 - **Data removal:** You can delete all locally stored application data at any time by removing those directories or uninstalling Filo.
 
 ### 3. Third-Party Sharing and Network Activity
-Because Filo collects no personal information, no data is shared with or sold to third parties. The application operates completely offline and makes no external network requests.
+Because Filo collects no personal information, no data is shared with or sold to third parties. The application operates completely offline and makes no external network requests, with one exception: when you click **Download AI pack** under additional options, Filo downloads public library and model files from PyPI (files.pythonhosted.org) and npm (registry.npmjs.org). No file names, file contents, search terms or other user data are sent, and the model runs only on your PC.
 
 ### 4. Children's Privacy
 Filo does not knowingly collect any personal information from anyone, including children under 13 (or the applicable age of consent in your jurisdiction).

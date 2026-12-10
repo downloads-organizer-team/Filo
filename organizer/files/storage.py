@@ -134,11 +134,13 @@ def universal_option():
     return False
 
 
-FEATURES={"semantic":False,"photos":True,"ocr":True,"contentNames":True,"nameModel":True}
+# Photos, file-content names, name patterns and HWP text always run; they need no extra download.
+# Only the two costly analyses stay optional and start switched off.
+FEATURES={"semantic":False,"ocr":False}
 
 
 def feature_options():
-    """Optional analyses: PC 안 AI, 사진 촬영 기록, OCR, 내용으로 이름 짓기, 이름 짓기 모델."""
+    """Optional analyses: PC 안 AI 모델(선택 팩), 이미지 속 글자 읽기(OCR)."""
     try:
         value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
         if not isinstance(value,dict):value={}

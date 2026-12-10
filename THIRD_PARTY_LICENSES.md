@@ -27,8 +27,8 @@
 
 | 구성 요소 | 용도 | 라이선스 |
 |---|---|---|
-| multilingual-e5-small-ko-v2 (ONNX int8) | 뜻이 같은 파일명 연결 (`requirements-ai.txt`의 onnxruntime·tokenizers·numpy로 실행) | Apache-2.0 |
-| Qwen2.5-0.5B-Instruct (ONNX, `tools/get_namer_model.ps1`) | 파일 내용으로 폴더 이름 짓기 | Apache-2.0 |
+| multilingual-e5-small-ko-v2 (ONNX int8, npm `@jee1/memento-embedding-e5-small-ko-v2` 1.0.0) | PC 안 AI 팩: 뜻이 같은 파일명 연결 | Apache-2.0 |
+| numpy 2.5.5 · onnxruntime 1.32.0 · tokenizers 0.23.3 (Windows x64 wheel) | PC 안 AI 팩 실행 | BSD-3-Clause · MIT · Apache-2.0 |
 
 ## 참고 사항
 

@@ -43,6 +43,7 @@ const ALLOWED_ACTIONS: &[&str] = &[
     "beginRename",
     "renameEntry",
     "doubleClickTime",
+    "installAiPack",
 ];
 
 #[derive(Clone)]

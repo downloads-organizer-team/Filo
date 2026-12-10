@@ -45,14 +45,18 @@ def model_dir():
 
 def status():
     """(ready, message) for the settings screen."""
+    from organizer.analysis import semantic_pack as pack
+    pack.activate()
+    missing = f"설정에서 AI 팩({pack.SIZE_LABEL})을 받으면 쓸 수 있습니다." if pack.supported() else \
+        "AI 모델을 쓰려면 pip install -r requirements-ai.txt와 모델 파일이 필요합니다."
     try:
         import numpy  # noqa: F401
         import onnxruntime  # noqa: F401
         import tokenizers  # noqa: F401
-    except ImportError:
-        return False, "AI 모델을 쓰려면 numpy, onnxruntime, tokenizers 설치가 필요합니다."
+    except Exception:
+        return False, missing
     if model_dir() is None:
-        return False, f"AI 모델 파일이 없습니다 (models\\{MODEL_NAME})."
+        return False, missing
     return True, "PC 안에서 동작하는 AI 모델로 뜻이 같은 파일명을 연결합니다."
 
 

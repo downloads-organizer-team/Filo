@@ -150,14 +150,10 @@ class ScanOptions(TypedDict):
     semantic: bool
     semanticReady: bool
     semanticNote: str
-    photos: bool
+    semanticPackSize: str
     ocr: bool
     ocrReady: bool
     ocrNote: str
-    contentNames: bool
-    nameModel: bool
-    nameModelReady: bool
-    nameModelNote: str
 
 
 class FileRow(TypedDict):

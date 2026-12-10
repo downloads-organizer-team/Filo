@@ -22,7 +22,7 @@ from organizer.analysis.scan_progress import tracked
 from organizer.files import feedback
 
 def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,roots=None,min_confidence=.7,progress=None,
-                       semantic=False,photos=True,ocr=False,content_names=True,name_model=False):
+                       semantic=False,photos=True,ocr=False,content_names=True):
     start=perf_counter()
     s=Study(Path(root).absolute(),deep)
     s.min_confidence=min_confidence
@@ -73,7 +73,7 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
                 if file.state=="1차 추천":file.note=group.title_note
     if content_names:
         from organizer.analysis import content_names as namer
-        namer.name_groups(s,stop,status,use_model=semantic,polish=name_model)
+        namer.name_groups(s,stop,status,use_model=semantic)
     s.groups.sort(key=lambda g:(g.title,g.gid))
     s.ms=round((perf_counter()-start)*1000)
     return s
@@ -146,7 +146,7 @@ def extension_study(root,roots,folder_mode,stop,status,progress=None,*,dedupe=Fa
 def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,
             roots=None,min_confidence=.7,folder_mode="new",group_by="related",progress=None,
             dedupe=False,dedupe_method="trash",universal=False,
-            semantic=False,photos=True,ocr=False,content_names=True,name_model=False):
+            semantic=False,photos=True,ocr=False,content_names=True):
     if dedupe_method not in ("trash","delete"):
         raise ValueError("중복 파일 처리 방식은 휴지통 이동 또는 영구 삭제 중에서 선택하세요.")
     if group_by=="extension":
@@ -154,7 +154,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
                                dedupe=dedupe,dedupe_method=dedupe_method)
     study = discover_relations(root,recursive,deep,stop,status,course_covers=course_covers,
                                roots=roots,min_confidence=min_confidence,progress=progress,
-                               semantic=semantic,photos=photos,ocr=ocr,content_names=content_names,name_model=name_model)
+                               semantic=semantic,photos=photos,ocr=ocr,content_names=content_names)
     study.folder_mode = folder_mode
     study.dedupe = bool(dedupe)
     study.dedupe_method = dedupe_method

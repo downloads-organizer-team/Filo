@@ -1,4 +1,5 @@
-# 선택 기능: PC 안 AI 모델로 뜻이 같은 파일명 연결
+# 선택 기능: PC 안 AI 모델로 뜻이 같은 파일명 연결 (소스에서 실행할 때)
+# 설치본에서는 앱의 추가 옵션 > AI 팩 받기로 같은 라이브러리와 모델을 받습니다.
 # python -m pip install -r requirements-ai.txt
 numpy
 onnxruntime

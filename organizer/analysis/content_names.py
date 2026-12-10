@@ -142,7 +142,7 @@ def weak(group):
             or (group.title_kind == "session" and "확인하세요" in note))
 
 
-def name_group(study, group, embed=None, polish=None):
+def name_group(study, group, embed=None):
     members = sorted(group.members, key=lambda f: (-len(f.ocr_text), f.name))[:MAX_FILES]
     texts = [t for t in (text_of(f) for f in members) if t and sum(c.isalpha() for c in t) >= 6]
     if len(texts) < 2:
@@ -150,21 +150,8 @@ def name_group(study, group, embed=None, polish=None):
     pool, found_in = candidates(texts)
     phrase = tidy(choose(pool, texts, embed)) if found_in >= 2 else ""
     if not phrase or not specific(phrase):
-        # No phrase recurs across the files: only a model reading them can name the group.
-        written = polish("", texts) if polish is not None else ""
-        if not written:
-            return False
-        group.basis = group.title_kind
-        group.title = written
-        group.title_kind = "content"
-        group.title_note = "작은 생성형 모델이 파일 내용을 읽고 지은 이름 · 모든 단어가 파일에 있음 · 그룹 이름을 확인하세요"
-        return True
+        return False
     note = f"파일 내용에서 찾은 공통 표현 ({found_in}개 파일) · {phrase}"
-    if polish is not None:
-        better = polish(phrase, texts)
-        if better and better != phrase:
-            note = f"파일 내용을 읽은 작은 생성형 모델이 지은 이름 · 공통 표현 {phrase} → {better}"
-            phrase = better
     group.basis = group.title_kind
     group.title = phrase
     group.title_kind = "content"
@@ -172,7 +159,7 @@ def name_group(study, group, embed=None, polish=None):
     return True
 
 
-def name_groups(study, stop=lambda: None, status=lambda text: None, *, use_model=False, polish=False):
+def name_groups(study, stop=lambda: None, status=lambda text: None, *, use_model=False):
     targets = [g for g in study.groups if weak(g)]
     if not targets:
         return 0
@@ -184,12 +171,8 @@ def name_groups(study, stop=lambda: None, status=lambda text: None, *, use_model
             embed = Embedder.get()
         except Exception:
             embed = None
-    writer = None
-    if polish:
-        from organizer.analysis import namer
-        writer = namer.polisher()
     named = 0
     for group in targets:
         stop()
-        named += name_group(study, group, embed, writer)
+        named += name_group(study, group, embed)
     return named

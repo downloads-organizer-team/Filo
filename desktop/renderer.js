@@ -9,12 +9,32 @@ let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query=""
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,toastTimer,dialogAction=null;
 let currentRules=null,rulesDirty=false,rulesConfirmClear=false;
 let options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
-const AI_OPTIONS=[["semantic","뜻이 같은 파일명 연결 (PC 안 AI 모델)",""],
-  ["photos","사진 촬영 기록으로 같은 때 찍은 사진 묶기","사진 파일 안에 적힌 촬영 시각과 장소로 묶습니다."],
-  ["ocr","스크린샷·캡처 이미지 속 글자 읽기 (OCR)",""],
-  ["contentNames","이름 단서가 없는 묶음은 파일 내용으로 이름 짓기","파일 앞부분에서 여러 파일에 공통으로 나온 표현을 이름으로 씁니다."],
-  ["nameModel","작은 생성형 모델이 파일 내용을 읽고 이름 짓기 (선택 설치)",""]];
-const AI_READY={semantic:"semanticReady",ocr:"ocrReady",nameModel:"nameModelReady"};
+// Photos, file-content names, name patterns and HWP text always run. Only these two stay optional (off by default).
+const AI_OPTIONS=[["semantic","뜻이 같은 파일명 연결 (PC 안 AI 팩)"],
+  ["ocr","스크린샷·캡처 이미지 속 글자 읽기 (OCR)"]];
+let aiPackBusy=false;
+function aiRow(k,t){
+  const ready=sourceDraft[k+"Ready"],note=sourceDraft[k+"Note"]||"";
+  const pack=k==="semantic"&&!ready&&sourceDraft.semanticPackSize;
+  const tag=ready?"label":"div";  // a <label> would forward clicks on its text to the pack button
+  return '<'+tag+' class="setting'+(ready?"":" disabled")+'" id="row-'+k+'"><span><strong>'+esc(t)+'</strong><small id="note-'+k+'">'+esc(note)+'</small>'+
+    (pack?'<span class="pack-action">'+btn("installAiPack","AI 팩 받기 ("+sourceDraft.semanticPackSize+")","download-simple")+'</span>':"")+
+    '</span><input type="checkbox" class="toggle" id="opt-'+k+'" '+(sourceDraft[k]&&ready?"checked":"")+(ready?"":" disabled")+'></'+tag+'>';
+}
+async function installAiPack(){
+  if(aiPackBusy||!sourceDraft)return;
+  aiPackBusy=true;
+  const button=$('[data-action="installAiPack"]');if(button)button.disabled=true;
+  $("#note-semantic").textContent="AI 팩 받는 중…";
+  try{
+    const fresh=await call("installAiPack");
+    Object.assign(sourceDraft,{semantic:true,semanticReady:fresh.semanticReady,semanticNote:fresh.semanticNote,semanticPackSize:fresh.semanticPackSize});
+    $("#row-semantic").outerHTML=aiRow("semantic",AI_OPTIONS[0][1]);
+    toast(fresh.semanticReady?"AI 팩을 설치했습니다.":"AI 팩을 설치했지만 아직 쓸 수 없습니다.");
+  }catch(e){
+    $("#note-semantic").textContent=e.message;if(button)button.disabled=false;
+  }finally{aiPackBusy=false;}
+}
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -373,10 +393,7 @@ async function sourcesDialog(){
         '<label class="setting"><span><strong>확장자별로만 정리</strong><small id="extension-help"></small></span><input type="checkbox" class="toggle" id="opt-extension" '+(isExt?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-universal"><span><strong>남은 파일을 종류별로 정리</strong><small>작업 묶음에 들어가지 않은 파일을 문서·이미지·압축 등으로 분류합니다.</small></span><input type="checkbox" class="toggle" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-deep"><span><strong>애매한 파일의 본문 일부 확인</strong><small>파일명만으로 애매한 문서의 첫 페이지와 제목 일부를 참고합니다.</small></span><input type="checkbox" class="toggle" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
-        '<div id="wrap-ai">'+AI_OPTIONS.map(([k,t,d])=>{
-          const off=k in AI_READY&&!sourceDraft[AI_READY[k]];
-          const note=k in AI_READY?(sourceDraft[AI_READY[k].replace("Ready","Note")]||""):d;
-          return '<label class="setting'+(off?" disabled":"")+'"><span><strong>'+esc(t)+'</strong><small>'+esc(note)+'</small></span><input type="checkbox" class="toggle" id="opt-'+k+'" '+(sourceDraft[k]&&!off?"checked":"")+(off?" disabled":"")+'></label>';}).join("")+'</div>'+
+        '<div id="wrap-ai">'+AI_OPTIONS.map(([k,t])=>aiRow(k,t)).join("")+'</div>'+
       '</div>'+
     '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
@@ -1238,6 +1255,7 @@ async function action(key){
       if($("#move-selected")?.disabled)return;
       return preview("organize",{destinationMode:options.folderMode});
     case "addSource":return addSource();
+    case "installAiPack":return installAiPack();
     case "sources":return sourcesDialog();
     case "rules":return rulesDialog();
     case "clearRulesAsk":rulesConfirmClear=true;if(currentRules)renderRulesDialog(currentRules);return;
@@ -1342,6 +1360,7 @@ $("#group-search").oninput=e=>{groupQuery=e.target.value;nav();};
 compactDetails.addEventListener("change",syncInspector);
 window.desktop.status(message=>{
   if(message&&typeof message==="object"&&message.toast){toast(message.toast);return;}
+  if(aiPackBusy&&typeof message==="string"){const note=$("#note-semantic");if(note)note.textContent=message;return;}
   if(activeTask){
     if(typeof message==="string"){
       if(activeTask.mode==="scan")status(message,true);

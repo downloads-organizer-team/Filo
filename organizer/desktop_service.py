@@ -93,15 +93,15 @@ class Desktop:
         minimum,mode=storage.organization_options()
         dedupe,dedupe_method=storage.dedupe_options()
         universal=storage.universal_option()
-        from organizer.analysis import ocr, namer, semantic
+        from organizer.analysis import ocr, semantic, semantic_pack
         semantic_ready,semantic_note=semantic.status()
         ocr_ready,ocr_note=ocr.status()
-        model_ready,model_note=namer.status()
+        pack_size=semantic_pack.SIZE_LABEL if semantic_pack.supported() and not semantic_ready else ""
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
                            minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
                            dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal,
                            **storage.feature_options(),semanticReady=semantic_ready,semanticNote=semantic_note,
-                           ocrReady=ocr_ready,ocrNote=ocr_note,nameModelReady=model_ready,nameModelNote=model_note)
+                           semanticPackSize=pack_size,ocrReady=ocr_ready,ocrNote=ocr_note)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
@@ -132,9 +132,7 @@ class Desktop:
                              folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
                              universal=settings["universal"],
                              semantic=settings["semantic"] and settings["semanticReady"],
-                             photos=settings["photos"],ocr=settings["ocr"] and settings["ocrReady"],
-                             content_names=settings["contentNames"],
-                             name_model=settings["nameModel"] and settings["nameModelReady"])
+                             ocr=settings["ocr"] and settings["ocrReady"])
         reporter.stage("정리 목록 준비 중")
         if study.last_plan or not study.groups:
             plan = study.last_plan
@@ -436,6 +434,13 @@ class Desktop:
             return ctypes.windll.user32.GetDoubleClickTime() if os.name=="nt" else 500
         if action=="scan":return self.scan(args)
         if action=="options":return self.options()
+        if action=="installAiPack":
+            from organizer.analysis import semantic_pack
+            def stop():
+                if self.cancel.is_set():raise InterruptedError("AI 팩 받기를 취소했습니다.")
+            semantic_pack.install(self.status,stop)
+            storage.remember_options(*storage.scan_options(),features={"semantic":True})
+            return self.options()
         if action=="listRules":return self.rules_snapshot()
         if action=="deleteRule":
             deleted=feedback.delete_rule(
@@ -550,7 +555,7 @@ def main():
                 if desk.is_task_cancelled(task_id=str(args.get("taskId") or "")):
                     raise InterruptedError("되돌리기 작업을 취소했습니다." if args.get("kind")=="undo" else "작업을 취소했습니다.")
                 desk.cancel.clear()
-            elif req["action"] in ("scan","search"):
+            elif req["action"] in ("scan","search","installAiPack"):
                 desk.cancel.clear()
             value=desk.run(req["action"],args)
             emit(dict(id=req["id"],ok=True,value=value))

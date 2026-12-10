@@ -4,11 +4,13 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 import os
+import sys
+import tempfile
 import struct
 import unittest
 import zipfile
 
-from organizer.analysis import content_names, namer, ocr, photos
+from organizer.analysis import content_names, ocr, photos, semantic, semantic_pack
 from organizer.desktop_service import Desktop
 from organizer.files import storage
 
@@ -135,12 +137,13 @@ class PhotoEventTests(unittest.TestCase):
         for name in ("IMG_2001.jpg", "IMG_3001.jpg", "IMG_3002.jpg"):
             self.assertFalse(any(name in members for members in found))
 
-    def test_option_off_keeps_photos_apart(self):
+    def test_photos_have_no_switch_any_more(self):
+        """An old saved setting (photos off) no longer turns the photo grouping off."""
         with TemporaryDirectory() as tmp:
             base = Path(tmp);root = base / "Downloads";root.mkdir()
             self.build(root)
-            study = run(root, base, photos=False)
-        self.assertFalse(any("IMG_1001.jpg" in members for members in groups(study)))
+            study = run(root, base, photos=False, contentNames=False)
+        self.assertIn(frozenset({"IMG_1001.jpg", "IMG_1002.jpg", "IMG_1003.jpg"}), groups(study))
 
 
 def fake_engine(texts):
@@ -251,99 +254,100 @@ class ContentNameTests(unittest.TestCase):
         self.assertFalse(content_names.weak(group))
 
 
-class NamerTests(unittest.TestCase):
-    def test_model_answer_must_use_words_from_the_files(self):
-        texts = ["2026학년도 교내장학금 신청 안내", "교내장학금 신청서"]
-        self.assertEqual(namer.allowed("교내장학금 신청", "교내장학금", texts), "교내장학금 신청")
-        self.assertEqual(namer.allowed("국가장학금 서류", "교내장학금", texts), "")
-        self.assertEqual(namer.allowed("", "교내장학금", texts), "")
+class SemanticPackTests(unittest.TestCase):
+    """The optional AI pack is fetched in the app, checked by SHA-256 and kept out of the bundled Python."""
 
-    def test_polisher_result_is_used_only_when_allowed(self):
-        group = type("G", (), {})()
-        group.title, group.title_kind, group.title_note = "2026-11-03 14시 05분 다운로드", "session", "x · 그룹 이름을 확인하세요"
-        files = []
-        from organizer.models import File
-        for k, text in enumerate(["교내장학금 신청서 성명", "교내장학금 신청 안내 기간"]):
-            f = File(Path(f"/x/{k}.hwp"), str(k), "", 10, 0, 0, 0, False, ext="hwp")
-            f.content_text = text
-            files.append(f)
-        group.members = files
-        content_names.name_group(None, group, None, lambda phrase, texts: "교내장학금 신청")
-        self.assertEqual(group.title, "교내장학금 신청")
-        group.title_kind, group.title_note = "session", "x · 그룹 이름을 확인하세요"
-        content_names.name_group(None, group, None, lambda phrase, texts: namer.allowed("엉뚱한 이름", phrase, texts))
-        self.assertEqual(group.title, "교내장학금")
+    def fake_sources(self, tmp):
+        import hashlib, io, tarfile, zipfile
+        sources = {}
+        wheels = []
+        for name, url, _, _ in semantic_pack.WHEELS:
+            buffer = io.BytesIO()
+            with zipfile.ZipFile(buffer, "w") as wheel:
+                wheel.writestr(f"{name}/__init__.py", "")
+            data = buffer.getvalue()
+            sources[url] = data
+            wheels.append((name, url, hashlib.sha256(data).hexdigest(), len(data)))
+        buffer = io.BytesIO()
+        with tarfile.open(fileobj=buffer, mode="w:gz") as tgz:
+            for member in [*semantic_pack.MODEL_MEMBERS, "package/../../evil.txt"]:
+                body = member.encode()
+                info = tarfile.TarInfo(member);info.size = len(body)
+                tgz.addfile(info, io.BytesIO(body))
+        data = buffer.getvalue()
+        sources[semantic_pack.MODEL[0]] = data
+        model = (semantic_pack.MODEL[0], hashlib.sha256(data).hexdigest(), len(data))
+        return sources, tuple(wheels), model
 
-    def test_blocked_runtime_turns_the_option_off(self):
-        import builtins
-        real = builtins.__import__
+    def opener(self, sources):
+        import io
+        class Response(io.BytesIO):
+            def __enter__(self):return self
+            def __exit__(self, *a):self.close()
+        return lambda request, timeout=0: Response(sources[request.full_url])
 
-        def blocked(name, *args, **kwargs):
-            if name == "llama_cpp":
-                raise RuntimeError("Failed to load shared library 'llama.dll': [WinError 4551]")
-            return real(name, *args, **kwargs)
-        with patch.object(builtins, "__import__", side_effect=blocked), \
-                patch.object(namer, "onnx_model", return_value=None), \
-                patch.object(namer, "model_file", return_value=Path("x.gguf")):
-            ready, note = namer.status()
+    def test_install_puts_libraries_and_model_in_the_data_folder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sources, wheels, model = self.fake_sources(tmp)
+            messages = []
+            with patch.object(semantic_pack, "home", return_value=Path(tmp)), \
+                    patch.object(semantic_pack, "supported", return_value=True), \
+                    patch.object(semantic_pack, "WHEELS", wheels), patch.object(semantic_pack, "MODEL", model), \
+                    patch.object(semantic_pack, "_check", return_value=(True, [""])), \
+                    patch.object(semantic_pack.urllib.request, "urlopen", self.opener(sources)), \
+                    patch.object(semantic_pack.sys, "path", list(sys.path)), \
+                    patch.object(semantic, "status", return_value=(True, "ok")):
+                self.assertEqual(semantic_pack.install(messages.append), (True, "ok"))
+                self.assertTrue(semantic_pack.installed())
+                self.assertIn(str(semantic_pack.lib_dir()), semantic_pack.sys.path)
+            lib = Path(tmp) / "Packs" / "semantic" / "py313"
+            self.assertTrue((lib / "onnxruntime" / "__init__.py").is_file())
+            folder = Path(tmp) / "Models" / semantic.MODEL_NAME
+            self.assertEqual(sorted(p.name for p in folder.iterdir()), sorted(semantic_pack.MODEL_MEMBERS.values()))
+            self.assertFalse((Path(tmp) / "evil.txt").exists())
+            self.assertFalse((Path(tmp) / "Packs" / "semantic" / "download").exists())
+            self.assertTrue(any("AI 팩 받는 중" in m for m in messages))
+
+    def test_damaged_download_is_refused_and_leaves_nothing(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            sources, wheels, model = self.fake_sources(tmp)
+            broken = ((wheels[0][0], wheels[0][1], "0" * 64, wheels[0][3]),) + wheels[1:]
+            with patch.object(semantic_pack, "home", return_value=Path(tmp)), \
+                    patch.object(semantic_pack, "supported", return_value=True), \
+                    patch.object(semantic_pack, "WHEELS", broken), patch.object(semantic_pack, "MODEL", model), \
+                    patch.object(semantic_pack.urllib.request, "urlopen", self.opener(sources)):
+                with self.assertRaisesRegex(ValueError, "손상"):
+                    semantic_pack.install()
+                self.assertFalse(semantic_pack.installed())
+            self.assertFalse((Path(tmp) / "Packs" / "semantic" / "download").exists())
+
+    def test_wheel_cannot_write_outside_the_pack(self):
+        import io, zipfile
+        with tempfile.TemporaryDirectory() as tmp:
+            wheel = Path(tmp) / "bad.whl"
+            with zipfile.ZipFile(wheel, "w") as archive:
+                archive.writestr("../escape.py", "")
+            with self.assertRaises(ValueError):
+                semantic_pack._unpack_wheel(wheel, Path(tmp) / "lib")
+            self.assertFalse((Path(tmp) / "escape.py").exists())
+
+    def test_without_the_pack_the_option_explains_how_to_get_it(self):
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(semantic_pack, "home", return_value=Path(tmp)), \
+                patch.object(semantic_pack, "supported", return_value=True), \
+                patch.object(semantic, "model_dirs", return_value=[Path(tmp) / "none"]):
+            ready, note = semantic.status()
         self.assertFalse(ready)
-        self.assertIn("스마트 앱 컨트롤", note)
+        self.assertIn("AI 팩", note)
 
-    def test_onnx_model_writes_a_name_from_the_files(self):
-        """A toy decoder with a key/value cache: '교내장학금' -> '신청' -> end."""
-        try:
-            import numpy as np
-            import onnx
-            from onnx import helper, TensorProto, numpy_helper
-            from tokenizers import Tokenizer, models, pre_tokenizers
-        except ImportError:
-            self.skipTest("onnx, numpy and tokenizers are needed to build the toy model")
-        import json
-        with TemporaryDirectory() as tmp:
-            folder = Path(tmp) / "namer";folder.mkdir()
-            vocab = {"[UNK]": 0, "<|im_end|>": 1, "<|im_start|>": 2, "교내장학금": 3, "신청": 4, "국가장학금": 5}
-            tok = Tokenizer(models.WordLevel(vocab, unk_token="[UNK]"))
-            tok.pre_tokenizer = pre_tokenizers.Whitespace()
-            tok.add_special_tokens(["<|im_end|>", "<|im_start|>"])
-            tok.save(str(folder / "tokenizer.json"))
-            following = np.full((6, 6), -5, np.float32)
-            for a, b in {0: 3, 3: 4, 4: 1, 1: 1, 2: 0, 5: 1}.items():
-                following[a, b] = 5
-            cache = np.arange(12, dtype=np.float32).reshape(6, 2)
-            nodes = [helper.make_node("Gather", ["L", "input_ids"], ["logits"], axis=0),
-                     helper.make_node("Gather", ["KV", "input_ids"], ["kv"], axis=0),
-                     helper.make_node("Unsqueeze", ["kv", "ax"], ["kv4"]),
-                     helper.make_node("Concat", ["past_key_values.0.key", "kv4"], ["present.0.key"], axis=2),
-                     helper.make_node("Concat", ["past_key_values.0.value", "kv4"], ["present.0.value"], axis=2)]
-            graph = helper.make_graph(nodes, "toy", [
-                helper.make_tensor_value_info("input_ids", TensorProto.INT64, [1, "S"]),
-                helper.make_tensor_value_info("attention_mask", TensorProto.INT64, [1, "T"]),
-                helper.make_tensor_value_info("position_ids", TensorProto.INT64, [1, "S"]),
-                helper.make_tensor_value_info("past_key_values.0.key", TensorProto.FLOAT, [1, 1, "P", 2]),
-                helper.make_tensor_value_info("past_key_values.0.value", TensorProto.FLOAT, [1, 1, "P", 2])], [
-                helper.make_tensor_value_info("logits", TensorProto.FLOAT, [1, "S", 6]),
-                helper.make_tensor_value_info("present.0.key", TensorProto.FLOAT, [1, 1, "T", 2]),
-                helper.make_tensor_value_info("present.0.value", TensorProto.FLOAT, [1, 1, "T", 2])],
-                [numpy_helper.from_array(following, "L"), numpy_helper.from_array(cache, "KV"),
-                 numpy_helper.from_array(np.array([1], np.int64), "ax")])
-            model = helper.make_model(graph, opset_imports=[helper.make_opsetid("", 13)])
-            model.ir_version = 8
-            onnx.save(model, str(folder / "model_quantized.onnx"))
-            (folder / "config.json").write_text(json.dumps({"model_type": "qwen2", "num_attention_heads": 1,
-                                                           "num_key_value_heads": 1, "hidden_size": 2,
-                                                           "eos_token_id": 1}))
-            with patch.object(namer, "model_dirs", return_value=[folder]), patch.object(namer, "_polisher", None):
-                self.assertTrue(namer.status()[0])
-                write = namer.polisher()
-                self.assertEqual(write("", ["2026학년도 교내장학금 신청 안내", "교내장학금 신청서"]), "교내장학금 신청")
-                # The same answer for files that never say it is thrown away.
-                self.assertEqual(write("", ["국가 서류 안내", "서류 제출"]), "")
+    def test_pack_is_refused_outside_the_windows_build(self):
+        with patch.object(semantic_pack, "supported", return_value=False):
+            with self.assertRaisesRegex(ValueError, "requirements-ai.txt"):
+                semantic_pack.install()
 
-    def test_status_without_runtime(self):
-        ready, note = namer.status()
-        self.assertIsInstance(ready, bool)
-        self.assertTrue(note)
-
+    def test_switches_default_off(self):
+        from organizer.files import storage
+        self.assertEqual(storage.FEATURES, {"semantic": False, "ocr": False})
 
 if __name__ == "__main__":
     unittest.main()
