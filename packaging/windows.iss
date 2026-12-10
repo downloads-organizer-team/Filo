@@ -83,7 +83,7 @@ Source: "{#WebView2Bootstrapper}"; DestDir: "{tmp}"; Flags: deleteafterinstall; 
 #endif
 
 [InstallDelete]
-; Clean up the v1.x Electron runtime (~310 MiB) on in-place upgrades to v2.0+
+; Clean up the v1.0–v1.3 Electron runtime (~310 MiB) on in-place upgrades to v1.4+
 Type: filesandordirs; Name: "{app}\runtime"
 Type: files; Name: "{userprograms}\다운로드 정리\다운로드 정리.lnk"; Check: OwnsLegacyShortcut
 Type: dirifempty; Name: "{userprograms}\다운로드 정리"
@@ -131,7 +131,7 @@ begin
   begin
     if MsgBox(
       '이 PC(Windows 10)에 Microsoft Edge WebView2 런타임이 설치되어 있지 않습니다.' + #13#10 +
-      'Filo 2.0은 경량 실행을 위해 Windows 기본 WebView2 런타임을 사용합니다.' + #13#10#13#10 +
+      'Filo 1.4는 경량 실행을 위해 Windows 기본 WebView2 런타임을 사용합니다.' + #13#10#13#10 +
       '공식 Microsoft WebView2 다운로드 페이지를 열고 설치를 계속할까요?',
       mbConfirmation, MB_YESNO) = IDYES then
     begin
