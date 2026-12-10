@@ -98,6 +98,36 @@ class PerfAndWalTests(unittest.TestCase):
         self.assertEqual(len(dup_groups), 1)
         self.assertEqual([f.name for f in dup_groups[0].members], ["alpha (1).bin"])
 
+    def test_preview_move_and_undo_skip_full_hashing(self):
+        for i in range(4):
+            (self.root / f"별빛_보고서_{i}.txt").write_bytes(f"unique-body-{i}-{i*17}".encode())
+        self.app.scan(dict(deep=False, covers=False, folderMode="new"))
+
+        hashed = []
+        orig_checksum = storage.checksum
+
+        def spy_checksum(path, on_chunk=None):
+            hashed.append(Path(path).name)
+            return orig_checksum(path, on_chunk)
+
+        with patch.object(storage, "checksum", side_effect=spy_checksum):
+            move_preview = self.app.preview(dict(kind="organize"))
+            self.assertEqual(hashed, [], "preview(organize) should not read/hash file bytes")
+            self.assertEqual(len([r for r in move_preview["rows"] if not r["skip"]]), 4)
+
+            self.app.execute(move_preview)
+            self.assertEqual(len(hashed), 4, "execute(organize) should hash each moved file once")
+            hashed.clear()
+
+            undo_preview = self.app.preview(dict(kind="undo"))
+            self.assertEqual(hashed, [], "preview(undo) should not read/hash file bytes")
+            self.assertEqual(len([r for r in undo_preview["rows"] if not r["skip"]]), 4)
+
+            self.app.execute(undo_preview)
+            self.assertEqual(len(hashed), 4, "execute(undo) should verify each restored file once")
+
+        self.assertEqual(len(list(self.root.glob("별빛_보고서_*.txt"))), 4)
+
 
 if __name__ == "__main__":
     unittest.main()

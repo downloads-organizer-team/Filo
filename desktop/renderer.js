@@ -971,34 +971,113 @@ async function executePlan(token, mode="move", existingTask=null){
 }
 function showPreviewDialog(kind, result, args={}){
   const mode=kind==="undo"?"undo":"move";
-  const rows=result.rows,active=rows.filter(r=>!r.skip);
+  const isUndo=kind==="undo";
+  const fmt=n=>Number(n||0).toLocaleString("ko-KR");
+  const baseName=p=>String(p||"").split(/[\\/]/).filter(Boolean).pop()||String(p||"");
+  const rows=result.rows||[];
+  const active=rows.filter(r=>!r.skip);
   const moveRows=rows.filter(r=>(r.action||"move")==="move");
   const trashRows=rows.filter(r=>r.action==="trash");
   const deleteRows=rows.filter(r=>r.action==="delete");
-  const moveActive=moveRows.filter(r=>!r.skip).length;
-  const trashActive=trashRows.filter(r=>!r.skip).length;
-  const deleteActive=deleteRows.filter(r=>!r.skip).length;
-  const skipped=rows.length-active.length;
+  const activeMove=moveRows.filter(r=>!r.skip);
+  const activeTrash=trashRows.filter(r=>!r.skip);
+  const activeDelete=deleteRows.filter(r=>!r.skip);
+  const skippedRows=rows.filter(r=>r.skip);
   const byFolder=new Map();
-  moveRows.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
-  const title=kind==="undo"?"복원 경로 미리보기":"폴더 정리 미리보기";
+  activeMove.forEach(r=>{const path=parentPath(r.target);if(!byFolder.has(path))byFolder.set(path,[]);byFolder.get(path).push(r);});
+  const sortedFolders=[...byFolder.entries()].sort((a,b)=>baseName(a[0]).localeCompare(baseName(b[0]),"ko")||a[0].localeCompare(b[0],"ko"));
+  const title=isUndo?"복원 경로 미리보기":"폴더 정리 미리보기";
+
   const parts=[];
-  if(moveActive)parts.push(moveActive+"개 파일 "+(kind==="undo"?"복원 예정":"이동 예정"));
-  if(trashActive)parts.push("휴지통 이동 "+trashActive+"개");
-  if(deleteActive)parts.push("영구 삭제 "+deleteActive+"개");
-  if(!parts.length)parts.push("0개 파일 "+(kind==="undo"?"복원 예정":"처리 예정"));
-  if(skipped)parts.push(skipped+"개 건너뜀");
-  const warning=deleteActive?'<p class="delete-warning" role="alert">'+icon("warning")+"영구 삭제 "+deleteActive+"개는 되돌릴 수 없습니다.</p>":"";
-  const dupSection=(label,glyph,list)=>list.length?'<section class="move-group"><strong>'+icon(glyph)+esc(label)+'</strong>'+list.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["보존할 대표 파일",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>':"";
-  const body=warning+
-    dupSection("중복 사본 · 휴지통으로 이동","trash",trashRows)+
-    dupSection("중복 사본 · 영구 삭제","warning",deleteRows)+
-    [...byFolder].map(([p,fs])=>'<section class="move-group"><strong>'+icon("folder-notch")+esc(p)+'</strong>'+fs.map(f=>'<div class="move-row"><b>'+esc(f.name)+'</b>'+infoRows([["현재 경로",f.source],["이동할 경로",f.target]])+(f.skip?'<small>건너뜀 · '+esc(f.skip)+'</small>':"")+'</div>').join("")+'</section>').join("");
-  const submitLabel=kind==="undo"?active.length+"개 파일 복원":(trashActive||deleteActive)?active.length+"개 파일 정리":active.length+"개 파일 이동";
-  showDialog(title,parts.join("   ·   "),
-    body||'<p class="empty">처리할 파일이 없습니다.</p>',btn("close","취소")+
-    (kind==="organize"&&moveActive?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(active.length?btn("submitDialog",submitLabel,kind==="undo"?"arrow-counter-clockwise":"folder-simple-plus",true):""),
+  if(activeMove.length)parts.push(fmt(activeMove.length)+"개 파일 "+(isUndo?"복원 예정":"이동 예정"));
+  if(sortedFolders.length)parts.push(fmt(sortedFolders.length)+"개 "+(isUndo?"위치":"폴더"));
+  if(activeTrash.length)parts.push("휴지통 이동 "+fmt(activeTrash.length)+"개");
+  if(activeDelete.length)parts.push("영구 삭제 "+fmt(activeDelete.length)+"개");
+  if(!parts.length)parts.push("0개 파일 "+(isUndo?"복원 예정":"처리 예정"));
+  if(skippedRows.length)parts.push(fmt(skippedRows.length)+"개 "+(isUndo?"보류":"건너뜀"));
+
+  const statCards=[];
+  const addStat=(label,value,tone="")=>statCards.push('<div class="result-stat'+(tone?" "+tone:"")+'"><small>'+esc(label)+'</small><strong>'+fmt(value)+'<span>개</span></strong></div>');
+  if(isUndo){
+    addStat("복원할 파일",activeMove.length,"accent");
+    if(sortedFolders.length)addStat("복원 위치",sortedFolders.length);
+    if(skippedRows.length)addStat("복원 불가 · 보류",skippedRows.length,"warning");
+  }else{
+    addStat("이동할 파일",activeMove.length,"accent");
+    if(sortedFolders.length)addStat("정리 폴더",sortedFolders.length);
+    if(activeTrash.length)addStat("중복 · 휴지통",activeTrash.length,"warning");
+    if(activeDelete.length)addStat("중복 · 영구 삭제",activeDelete.length,"danger");
+    if(skippedRows.length)addStat("건너뜀 · 보류",skippedRows.length,"warning");
+  }
+
+  const notice=activeDelete.length
+    ?'<p class="delete-warning" role="alert">'+icon("warning")+"영구 삭제 "+fmt(activeDelete.length)+"개는 되돌릴 수 없습니다.</p>"
+    :(activeTrash.length
+      ?'<p class="preview-notice">'+icon("trash")+"중복 사본 "+fmt(activeTrash.length)+"개는 대표 원본 1개를 보존한 뒤 Windows 휴지통으로 이동합니다.</p>"
+      :"");
+
+  const skippedHtml=skippedRows.length
+    ?'<section class="result-section result-issues"><div class="result-section-head"><h3>'+icon("warning-circle")+(isUndo?"복원 불가 · 보류 항목":"건너뛰는 항목")+'</h3><span class="result-count warning">'+fmt(skippedRows.length)+'건</span></div><ul class="result-issue-list">'+
+      skippedRows.map(r=>{
+        const pill=isUndo?(r.action==="trash"||r.action==="delete"?"복원 불가":"복원 보류"):"건너뜀";
+        return '<li class="result-issue-row move-row"><span class="result-pill warning">'+esc(pill)+'</span><div class="result-issue-body"><strong title="'+esc(r.source)+'">'+esc(r.name)+'</strong><small>'+esc(r.skip)+'</small></div></li>';
+      }).join("")+
+      '</ul></section>'
+    :"";
+
+  const panels=[];
+  const dupPanel=(label,sub,glyph,list)=>{
+    if(!list.length)return;
+    const openAttr=list.length<=5?" open":"";
+    panels.push('<details class="result-group"'+openAttr+'><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon(glyph)+'<strong>'+esc(label)+'</strong><span class="result-group-path">'+esc(sub)+'</span><b>'+fmt(list.length)+'개</b></summary><ul class="result-file-list">'+
+      list.map(f=>'<li class="move-row" title="'+esc("현재: "+f.source+"\n보존 대표: "+f.target)+'">'+esc(f.name)+'<span class="result-file-meta"> · 대표 보존: '+esc(baseName(f.target))+'</span></li>').join("")+
+      '</ul></details>');
+  };
+  dupPanel("휴지통으로 이동할 중복 사본","Windows 휴지통","trash",activeTrash);
+  dupPanel("영구 삭제할 중복 사본","복원 불가","warning",activeDelete);
+
+  for(const [folder,fs] of sortedFolders){
+    const folderLabel=baseName(folder);
+    const parentLabel=parentPath(folder);
+    panels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span><i class="result-folder" aria-hidden="true"></i><strong title="'+esc(folder)+'">'+esc(folderLabel)+'</strong><span class="result-group-path" title="'+esc(folder)+'">'+esc(parentLabel||folder)+'</span><b>'+fmt(fs.length)+'개</b></summary><ul class="result-file-list">'+
+      fs.map(f=>{
+        const srcParent=parentPath(f.source);
+        const fromHint=(!isUndo&&srcParent&&srcParent!==parentLabel)?'<span class="result-file-meta"> · ← '+esc(baseName(srcParent))+'</span>':"";
+        return '<li class="move-row" title="'+esc("원래: "+f.source+"\n"+(isUndo?"복원: ":"이동: ")+f.target)+'">'+esc(f.name)+fromHint+'</li>';
+      }).join("")+
+      '</ul></details>');
+  }
+
+  const listHeading=isUndo?"복원 위치별 예정 내역":"폴더별 정리 예정 내역";
+  const panelsHtml=panels.length
+    ?'<section class="result-section result-groups"><div class="result-section-head"><h3>'+esc(listHeading)+'</h3>'+
+      (panels.length>=2?'<button type="button" class="result-toggle-all" id="preview-toggle-all">모두 펼치기</button>':"")+
+      '</div><div class="result-group-list">'+panels.join("")+'</div></section>'
+    :"";
+
+  const body=rows.length
+    ?(notice+'<div class="result-stats">'+statCards.join("")+'</div>'+skippedHtml+panelsHtml)
+    :'<p class="empty">처리할 파일이 없습니다.</p>';
+
+  const submitLabel=isUndo?active.length+"개 파일 복원":(activeTrash.length||activeDelete.length)?active.length+"개 파일 정리":active.length+"개 파일 이동";
+  showDialog(title,parts.join("   ·   "),body,btn("close","취소")+
+    (kind==="organize"&&activeMove.length?btn("changeMoveParent","새 묶음의 상위 폴더 변경","folder-open"):"")+(active.length?btn("submitDialog",submitLabel,isUndo?"arrow-counter-clockwise":"folder-simple-plus",true):""),
     ()=>executePlan(result.token,mode),true);
+
+  const toggleAll=$("#preview-toggle-all");
+  if(toggleAll){
+    const syncLabel=()=>{
+      const all=[...document.querySelectorAll("#dialog .result-group")];
+      toggleAll.textContent=all.some(p=>!p.open)?"모두 펼치기":"모두 접기";
+    };
+    syncLabel();
+    toggleAll.onclick=()=>{
+      const all=[...document.querySelectorAll("#dialog .result-group")];
+      const shouldOpen=all.some(p=>!p.open);
+      all.forEach(p=>{p.open=shouldOpen;});
+      syncLabel();
+    };
+  }
   const change=$('[data-action="changeMoveParent"]');
   if(change)change.onclick=async()=>{
     try{

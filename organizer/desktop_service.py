@@ -305,8 +305,8 @@ class Desktop:
             ]
             works=[
                 item_work(
-                    int(r.get("size",0)),
-                    hash_reads=0 if r["status"] in ("trashed","deleted") else 1,
+                    0,
+                    hash_reads=0,
                     io_ops=1,
                 )
                 for _,r in targets
@@ -316,35 +316,18 @@ class Desktop:
             if total_files:
                 reporter.start("되돌릴 파일과 경로 확인 중",total_work,total_files,phase="check",cancelable=True)
             verified=set()
-            pre_hashes={}
-            use_parallel=total_files>=8 and storage.checksum is storage._DEFAULT_CHECKSUM
-            if use_parallel:
-                entries=[
-                    (Path(r["dst"]),int(r.get("size",0)),w)
-                    for (_,r),w in zip(targets,works)
-                    if r["status"] not in ("trashed","deleted") and r.get("operation")!="rename" and os.path.lexists(r["dst"])
-                ]
-                pre_hashes,_=storage._parallel_hashes(entries,check=check,on_progress=reporter.update)
             done_work=0
             for idx,((i,r),work) in enumerate(zip(targets,works)):
                 check()
-                read_bytes=0
-                def on_chunk(size):
-                    nonlocal read_bytes
-                    check()
-                    read_bytes+=size
-                    reporter.update(done_work+min(read_bytes,max(0,work-1)),total_work,idx,total_files)
-                chunk_cb=on_chunk if int(r.get("size",0))>1024*1024 else None
                 if r["status"] in ("trashed","deleted"):
-                    reason=storage.restore_reason(r,check=check,verified=verified)
+                    reason=storage.restore_reason(r,check=check,verified=verified,verify_bytes=False)
                     action="trash" if r["status"]=="trashed" else "delete"
                     rows.append(MoveRow(name=Path(r["src"]).name,source=r["src"],target=r.get("representative") or r["dst"],skip=reason,action=action))
                     item_row=dict(r,reason=reason)
                     blocked.append(storage.result_line(item_row,undoing=True))
                     blocked_rows.append(item_row)
                 else:
-                    pre_sha=pre_hashes.get(Path(r["dst"]))
-                    reason=storage.restore_reason(r,check=check,on_chunk=chunk_cb,verified=verified,precomputed_sha=pre_sha)
+                    reason=storage.restore_reason(r,check=check,verified=verified,verify_bytes=False)
                     rows.append(MoveRow(name=Path(r["dst"]).name,source=r["dst"],target=r["src"],skip=reason,action="move"))
                     if reason:
                         item_row=dict(r,reason=reason)
@@ -353,10 +336,7 @@ class Desktop:
                     else:
                         indices.add(i)
                 done_work+=work
-                if not use_parallel:
-                    reporter.update(done_work,total_work,idx+1,total_files)
-            if use_parallel and total_files:
-                reporter.update(total_work,total_work,total_files,total_files,force=True)
+                reporter.update(done_work,total_work,idx+1,total_files)
             plan=(log,indices,blocked,blocked_rows)
         else:
             s=self.study
@@ -368,10 +348,10 @@ class Desktop:
                                         tuple(s.roots or [s.root]),destination,"existing",tuple(storage.file_identity(destination)))
                       for f in self.selected(args)]
             else:raise ValueError("지원하지 않는 작업입니다.")
-            total_work=sum(storage._plan_item_work(item,hash_reads=1,io_ops=1) for item in plan)
+            total_work=sum(storage._plan_item_work(item,hash_reads=0,io_ops=1) for item in plan)
             if plan:
                 reporter.start("선택한 파일과 이동 경로 확인 중",total_work,len(plan),phase="check",cancelable=True)
-            plan=storage.confirm_plan(plan,check=check,progress=reporter.update)
+            plan=storage.confirm_plan(plan,check=check,progress=reporter.update,verify_bytes=False)
             rows=[MoveRow(name=p.file.name,source=str(p.file.path),target=str(p.target),skip=p.skip,
                           action=p.mode if p.mode in ("trash","delete") else "move") for p in plan]
         with self._cancel_lock:
