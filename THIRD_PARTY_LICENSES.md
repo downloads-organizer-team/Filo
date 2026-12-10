@@ -9,6 +9,7 @@
 | **Everything** (+ **PCRE**) | 1.5.0.1424b x64 ([voidtools](https://www.voidtools.com/)) | MIT (Everything) · BSD-3-Clause (PCRE) | [vendor/everything/License.txt](vendor/everything/License.txt) |
 | **Everything SDK** (`Everything3_x64.dll`) | 3.0.1.12 ([voidtools/everything_sdk3](https://github.com/voidtools/everything_sdk3/releases/tag/3.0.1.12)) | MIT | [vendor/Everything3-LICENSE.txt](vendor/Everything3-LICENSE.txt) |
 | **pypdf** | 6.21.4 ([py-pdf/pypdf](https://github.com/py-pdf/pypdf), `vendor/pypdf.zip`) | BSD-3-Clause | [vendor/pypdf-LICENSE.txt](vendor/pypdf-LICENSE.txt) |
+| **olefile** | 0.47 ([decalage2/olefile](https://github.com/decalage2/olefile), `vendor/olefile.zip`, HWP 미리보기 읽기) | BSD-2-Clause | [vendor/olefile-LICENSE.txt](vendor/olefile-LICENSE.txt) |
 | **Pretendard** (`PretendardVariable.woff2`) | [orioncactus/pretendard](https://github.com/orioncactus/pretendard) | SIL Open Font License 1.1 | [desktop/assets/Pretendard-LICENSE.txt](desktop/assets/Pretendard-LICENSE.txt) |
 | **Phosphor Icons** (`Phosphor.woff2`) | [phosphor-icons](https://phosphoricons.com/) | MIT | [desktop/assets/Phosphor-LICENSE.txt](desktop/assets/Phosphor-LICENSE.txt) |
 
