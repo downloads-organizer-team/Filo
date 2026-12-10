@@ -529,14 +529,14 @@ def _parallel_hashes(entries, *, check=None, on_progress=None):
     return results, errors
 
 
-def confirm_plan(plan, *, check=None, progress=None):
-    """Bind the confirmation to the bytes on disk and recheck the folder threshold."""
+def confirm_plan(plan, *, check=None, progress=None, verify_bytes: bool = False):
+    """Recheck paths, metadata (and optionally byte hashes), and the folder threshold."""
     result = []
     seen = set()
     reserved = set()
     verified = set()
     planned_deletions = {item.file.path for item in plan if item.mode in ("trash", "delete") and not item.skip}
-    works = [_plan_item_work(item, hash_reads=1, io_ops=1) for item in plan]
+    works = [_plan_item_work(item, hash_reads=1 if verify_bytes else 0, io_ops=1) for item in plan]
     total_work = sum(works)
     total_files = len(plan)
     done_work = 0
@@ -545,7 +545,7 @@ def confirm_plan(plan, *, check=None, progress=None):
 
     pre_hashes = {}
     pre_errors = {}
-    use_parallel = len(plan) >= 8 and checksum is _DEFAULT_CHECKSUM
+    use_parallel = verify_bytes and len(plan) >= 8 and checksum is _DEFAULT_CHECKSUM
     if use_parallel:
         unique_targets = {}
         for item, work in zip(plan, works):
@@ -591,13 +591,16 @@ def confirm_plan(plan, *, check=None, progress=None):
                         raise OSError("휴지통을 쓸 수 없는 드라이브입니다.")
                     check_source(item.file)
                     check_source(rep)
-                    digest = hash_file(item.file.path, item.file.size)
-                    rep_digest = hash_file(rep.path, rep.size)
-                    check_source(item.file)
-                    check_source(rep)
-                    if not item.file.digest or digest != rep_digest or digest != item.file.digest:
+                    if verify_bytes:
+                        digest = hash_file(item.file.path, item.file.size)
+                        rep_digest = hash_file(rep.path, rep.size)
+                        check_source(item.file)
+                        check_source(rep)
+                        if not item.file.digest or digest != rep_digest or digest != item.file.digest:
+                            raise OSError("분석 후 파일 내용이 바뀌었습니다.")
+                        item = replace(item, digest=digest)
+                    elif not item.file.digest:
                         raise OSError("분석 후 파일 내용이 바뀌었습니다.")
-                    item = replace(item, digest=digest)
                 except InterruptedError:
                     raise
                 except (OSError, RuntimeError) as error:
@@ -609,15 +612,16 @@ def confirm_plan(plan, *, check=None, progress=None):
                     if os.path.lexists(item.target) or item.target in reserved:
                         raise OSError("목적지에 같은 이름이 있습니다.")
                     check_source(item.file)
-                    digest = hash_file(item.file.path, item.file.size)
-                    check_source(item.file)
-                    if item.file.digest and digest != item.file.digest:
-                        raise OSError("분석 후 파일 내용이 바뀌었습니다.")
-                    if digest in seen:
-                        raise OSError("동일 내용의 사본")
-                    seen.add(digest)
+                    if verify_bytes:
+                        digest = hash_file(item.file.path, item.file.size)
+                        check_source(item.file)
+                        if item.file.digest and digest != item.file.digest:
+                            raise OSError("분석 후 파일 내용이 바뀌었습니다.")
+                        if digest in seen:
+                            raise OSError("동일 내용의 사본")
+                        seen.add(digest)
+                        item = replace(item,digest=digest)
                     reserved.add(item.target)
-                    item = replace(item,digest=digest)
                 except InterruptedError:
                     raise
                 except OSError as error:
@@ -1127,7 +1131,7 @@ def pending(row):
             and not os.path.lexists(row["src"]) and os.path.lexists(row["dst"]))
 
 
-def restore_reason(row, *, check=None, on_chunk=None, verified=None, precomputed_sha=None):
+def restore_reason(row, *, check=None, on_chunk=None, verified=None, precomputed_sha=None, verify_bytes: bool = True):
     if check:
         check()
     if row["status"] == "trashed":
@@ -1146,7 +1150,20 @@ def restore_reason(row, *, check=None, on_chunk=None, verified=None, precomputed
             raise OSError("원래 위치가 사용 중입니다.")
         if not os.path.lexists(dst):
             raise OSError("이동한 파일이 사라졌습니다.")
-        if precomputed_sha is not None:
+        if not verify_bytes:
+            info = dst.lstat()
+            meta_ok = (
+                stat.S_ISREG(info.st_mode)
+                and not getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+                and (not row.get("dst_uid") or file_uid(dst, info) == row.get("dst_uid"))
+                and ("size" not in row or info.st_size == int(row["size"]))
+            )
+            if not meta_ok:
+                raise OSError("이동한 파일이 변경되었습니다.")
+            if "mtime_ns" in row and info.st_mtime_ns != int(row["mtime_ns"]):
+                if not matching(dst, row, row.get("dst_uid"), on_chunk=on_chunk):
+                    raise OSError("이동한 파일이 변경되었습니다.")
+        elif precomputed_sha is not None:
             info = dst.lstat()
             ok = (
                 stat.S_ISREG(info.st_mode)
@@ -1165,7 +1182,7 @@ def restore_reason(row, *, check=None, on_chunk=None, verified=None, precomputed
         return str(error)
 
 
-def restore_row(log, rows, row, *, row_index=None, journal=None, verified=None):
+def restore_row(log, rows, row, *, row_index=None, journal=None, verified=None, precomputed_sha=None, on_chunk=None):
     def persist(**updates):
         if journal is not None and row_index is not None:
             journal.record(row_index, **updates)
@@ -1189,7 +1206,7 @@ def restore_row(log, rows, row, *, row_index=None, journal=None, verified=None):
             else:
                 raise
         return
-    reason = restore_reason(row, verified=verified)
+    reason = restore_reason(row, verified=verified, precomputed_sha=precomputed_sha, on_chunk=on_chunk)
     if reason:
         persist(status="moved", reason=reason)
         return
@@ -1564,53 +1581,77 @@ def undo(
         use_journal = any(r.get("operation") != "rename" for _, r in eligible)
         journal = BatchJournal(path, rows) if use_journal else None
         try:
-            for idx, ((row_idx, row), work) in enumerate(zip(eligible, works)):
-                if cancelled():
-                    cancelled_flag = True
-                    break_idx = idx
-                    break
-                if row.get("operation") != "rename" and (is_cancelled or reporter):
-                    read_bytes = 0
+            pre_hashes = {}
+            use_parallel = total_files >= 8 and checksum is _DEFAULT_CHECKSUM
+            if use_parallel:
+                def check_cancel():
+                    if cancelled():
+                        raise InterruptedError("되돌리기 작업을 취소했습니다.")
 
-                    def on_chunk(size):
-                        nonlocal read_bytes
-                        if cancelled():
-                            raise InterruptedError("되돌리기 작업을 취소했습니다.")
-                        read_bytes += size
-                        if reporter:
-                            reporter.update(
-                                done_work + min(read_bytes, max(0, work - 1)),
-                                total_work,
-                                idx,
-                                total_files,
-                            )
+                entries = [
+                    (Path(r["dst"]), int(r.get("size", 0)), w)
+                    for (_, r), w in zip(eligible, works)
+                    if r.get("operation") != "rename" and os.path.lexists(r["dst"])
+                ]
+                try:
+                    pre_hashes, _ = _parallel_hashes(
+                        entries,
+                        check=check_cancel,
+                        on_progress=reporter.update if reporter else None,
+                    )
+                except InterruptedError:
+                    cancelled_flag = True
+                    break_idx = 0
+
+            if not cancelled_flag:
+                for idx, ((row_idx, row), work) in enumerate(zip(eligible, works)):
+                    if cancelled():
+                        cancelled_flag = True
+                        break_idx = idx
+                        break
+                    chunk_cb = None
+                    if not use_parallel and row.get("operation") != "rename" and int(row.get("size", 0)) > 1024 * 1024 and (is_cancelled or reporter):
+                        read_bytes = 0
+
+                        def on_chunk(size):
+                            nonlocal read_bytes
+                            if cancelled():
+                                raise InterruptedError("되돌리기 작업을 취소했습니다.")
+                            read_bytes += size
+                            if reporter:
+                                reporter.update(
+                                    done_work + min(read_bytes, max(0, work - 1)),
+                                    total_work,
+                                    idx,
+                                    total_files,
+                                )
+
+                        chunk_cb = on_chunk
 
                     try:
-                        if int(row.get("size", 0)) > 1024 * 1024:
-                            restore_reason(
-                                row,
-                                check=lambda: (_ for _ in ()).throw(InterruptedError("되돌리기 작업을 취소했습니다."))
-                                if cancelled()
-                                else None,
-                                on_chunk=on_chunk,
-                                verified=verified,
-                            )
+                        restore_row(
+                            path,
+                            rows,
+                            row,
+                            row_index=row_idx,
+                            journal=journal,
+                            verified=verified,
+                            precomputed_sha=pre_hashes.get(Path(row["dst"])),
+                            on_chunk=chunk_cb,
+                        )
                     except InterruptedError:
                         cancelled_flag = True
                         break_idx = idx
                         break
-                if cancelled():
-                    cancelled_flag = True
-                    break_idx = idx
-                    break
-                restore_row(path, rows, row, row_index=row_idx, journal=journal, verified=verified)
-                attempted_rows.append(row)
-                if row["status"] == "undone" and row.get("operation", "move") != "rename":
-                    restored_rows.append((row_idx, row))
-                report.append(result_line(row, undoing=True))
-                done_work += work
-                if reporter:
-                    reporter.update(done_work, total_work, idx + 1, total_files)
+                    attempted_rows.append(row)
+                    if row["status"] == "undone" and row.get("operation", "move") != "rename":
+                        restored_rows.append((row_idx, row))
+                    report.append(result_line(row, undoing=True))
+                    done_work += work
+                    if reporter and not use_parallel:
+                        reporter.update(done_work, total_work, idx + 1, total_files)
+                if reporter and use_parallel and not cancelled_flag and total_files:
+                    reporter.update(total_work, total_work, total_files, total_files, force=True)
 
             if cancelled_flag:
                 unprocessed_rows = [r for _, r in eligible[break_idx:]]
