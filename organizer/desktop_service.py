@@ -409,6 +409,11 @@ class Desktop:
     def run(self,action:Literal["edit"],args) -> bool|dict: ...
     @overload
     def run(self,action:Literal["detail","matrix","pair","cover"],args): ...
+    def rules_snapshot(self):
+        files = self._study.files if self._study else ()
+        active_groups = (g.gid for g in self._study.groups) if self._study else ()
+        return feedback.list_rules(files, active_groups)
+
     def run(self,action,args):
         if action=="beginRename":return self.begin_name_edit(args)
         if action=="renameEntry":return self.rename_entry(args)
@@ -417,6 +422,22 @@ class Desktop:
             return ctypes.windll.user32.GetDoubleClickTime() if os.name=="nt" else 500
         if action=="scan":return self.scan(args)
         if action=="options":return self.options()
+        if action=="listRules":return self.rules_snapshot()
+        if action=="deleteRule":
+            deleted=feedback.delete_rule(
+                args.get("kind",""),
+                uid=str(args.get("uid") or ""),
+                a=str(args.get("a") or ""),
+                b=str(args.get("b") or ""),
+                gid=str(args.get("gid") or ""),
+                scope=str(args.get("scope") or ""),
+            )
+            if deleted:self.plan=None
+            return dict(deleted=deleted,rules=self.rules_snapshot())
+        if action=="clearRules":
+            cleared=feedback.clear_rules()
+            if cleared:self.plan=None
+            return dict(cleared=cleared,rules=self.rules_snapshot())
         if action=="history":return storage.recent_history()
         if action=="historyDetail":
             _,rows=storage.history_batch(args.get("batch"))

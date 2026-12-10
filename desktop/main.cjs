@@ -6,7 +6,7 @@ const {createInterface} = require("node:readline");
 const path = require("node:path");
 
 const root = path.dirname(__dirname);
-const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","review","matrix","pair","preview","execute","edit","cover","openDownloads","beginRename","renameEntry","doubleClickTime"]);
+const allowed = new Set(["scan","options","sources","search","chooseFolder","detail","related","history","historyDetail","listRules","deleteRule","clearRules","review","matrix","pair","preview","execute","edit","cover","openDownloads","beginRename","renameEntry","doubleClickTime"]);
 const pending = new Map();
 const iconCache = new Map();
 const searchRows = new Map();

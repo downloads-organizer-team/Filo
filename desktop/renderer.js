@@ -7,6 +7,7 @@ const ib=(action,glyph,label,disabled=false)=>'<button class="icon-btn" data-act
 const titles={search:"파일 검색",review:"파일 정리"};
 let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query="",groupQuery="",tierFilter="all";
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,toastTimer,dialogAction=null;
+let currentRules=null,rulesDirty=false,rulesConfirmClear=false;
 let options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
@@ -161,7 +162,12 @@ function showDialog(title,description,body,footer="",action=null,wide=false){
   $("#dialog-frame").innerHTML='<div class="dhead"><div><h2>'+esc(title)+'</h2>'+(description?'<p class="muted">'+esc(description)+'</p>':"")+'</div>'+ib("close","x","닫기")+'</div><div class="dbody">'+body+'</div><div class="dfoot">'+(footer||btn("close","닫기"))+'</div>';
   d.setAttribute("aria-label",title);if(!d.open)d.showModal();
 }
-function close(){searchVersion++;if($("#dialog").open)$("#dialog").close();dialogAction=null;}
+function flushRulesChange(){
+  if(!rulesDirty)return;
+  rulesDirty=false;
+  if(data&&!busy)scan(options,false).then(()=>toast("변경한 분류 규칙을 반영했습니다.")).catch(errorDialog);
+}
+function close(){searchVersion++;if($("#dialog").open)$("#dialog").close();dialogAction=null;currentRules=null;rulesConfirmClear=false;flushRulesChange();}
 function errorDialog(e){showDialog("작업을 확인해 주세요","",'<p class="muted">'+esc(e.message||String(e))+'</p>');}
 function setScope(id){
   if(!data)return sourcesDialog();
@@ -246,9 +252,77 @@ function settingsDialog(){
   showDialog("설정","",
     segments("ui-size","화면 및 글자 크기",[["small","작게","text-aa"],["medium","보통","text-aa"],["large","크게","text-aa"]],appearance.size)+
     segments("theme","테마",[["system","시스템","desktop"],["light","라이트","sun"],["dark","다크","moon"]],appearance.theme)+
-    btn("sources","분석 설정","sliders-horizontal"));
+    '<div class="tools">'+btn("sources","분석 설정","sliders-horizontal")+btn("rules","저장된 분류 규칙","list-checks")+'</div>');
   const change=()=>appearance.set($('[name="theme"]:checked').value,$('[name="ui-size"]:checked').value);
   $("#theme").onchange=change;$("#ui-size").onchange=change;
+}
+function renderRulesDialog(rules){
+  currentRules=rules;
+  const sections=[];
+  const makeSection=(title,count,rowsHtml)=>'<section class="rules-section"><div class="rules-section-head"><h3>'+esc(title)+'</h3><span class="rules-count">'+count+'건</span></div><ul class="rules-list">'+rowsHtml+'</ul></section>';
+  if(rules.placements.length){
+    sections.push(makeSection("직접 지정한 파일 소속",rules.placements.length,rules.placements.map((r,i)=>{
+      const badge=r.gid===null?'<span class="rule-pill muted">미분류 고정</span>':'<span class="rule-pill">'+esc(r.groupTitle)+'</span>';
+      const meta=[!r.active&&data?"다른 폴더 또는 삭제됨":"",r.path].filter(Boolean).join(" · ");
+      return '<li class="rule-row"><div class="rule-body"><strong title="'+esc(r.path||r.name)+'">'+esc(r.name)+'</strong>'+badge+(meta?'<small title="'+esc(r.path)+'">'+esc(meta)+'</small>':"")+'</div><button class="btn" data-rule-kind="placement" data-rule-index="'+i+'">해제</button></li>';
+    }).join("")));
+  }
+  if(rules.relations.length){
+    sections.push(makeSection("파일 간 관계 규칙",rules.relations.length,rules.relations.map((r,i)=>{
+      const badge=r.kind==="must"?'<span class="rule-pill">같은 그룹</span>':'<span class="rule-pill warning">다른 그룹</span>';
+      const pairLabel=r.nameA+" ↔ "+r.nameB;
+      const meta=!r.active&&data?"현재 목록에 없는 파일 포함":"";
+      return '<li class="rule-row"><div class="rule-body"><strong title="'+esc(pairLabel)+'">'+esc(pairLabel)+'</strong>'+badge+(meta?'<small>'+esc(meta)+'</small>':"")+'</div><button class="btn" data-rule-kind="relation" data-rule-index="'+i+'">해제</button></li>';
+    }).join("")));
+  }
+  if(rules.groupNames.length||rules.courseTitles.length){
+    const nameRows=[
+      ...rules.groupNames.map((g,i)=>{
+        const meta=[g.memberCount?"소속 지정 "+g.memberCount+"건 함께 해제":"",!g.active&&data?"현재 목록에 없음":""].filter(Boolean).join(" · ");
+        return '<li class="rule-row"><div class="rule-body"><strong title="'+esc(g.title)+'">'+esc(g.title)+'</strong><span class="rule-pill">묶음 이름</span>'+(meta?'<small>'+esc(meta)+'</small>':"")+'</div><button class="btn" data-rule-kind="group" data-rule-index="'+i+'">해제</button></li>';
+      }),
+      ...rules.courseTitles.map((c,i)=>'<li class="rule-row"><div class="rule-body"><strong title="'+esc(c.title)+'">'+esc(c.title)+'</strong><span class="rule-pill">과목명</span><small title="'+esc(c.scope)+'">'+esc(c.scope)+'</small></div><button class="btn" data-rule-kind="courseTitle" data-rule-index="'+i+'">해제</button></li>')
+    ];
+    sections.push(makeSection("지정한 묶음 이름",nameRows.length,nameRows.join("")));
+  }
+  const description=rules.total
+    ?"저장된 분류 규칙 "+rules.total+"건"+(data?" · 창을 닫으면 현재 분석 목록에 반영됩니다.":"")
+    :"저장된 수동 분류 규칙이 없습니다.";
+  const body=sections.length?sections.join(""):'<p class="empty">저장된 분류 규칙이 없습니다. 파일 정리 화면에서 지정한 묶음·관계·폴더 이름이 여기에 표시됩니다.</p>';
+  const footer=!rules.total
+    ?btn("close","닫기")
+    :rulesConfirmClear
+      ?'<span class="rules-confirm-note">저장된 모든 규칙을 삭제합니다.</span>'+btn("clearRulesCancel","취소")+btn("clearRulesConfirm","모두 삭제","trash",true)
+      :btn("clearRulesAsk","전체 초기화","trash")+btn("close","닫기","",true);
+  showDialog("저장된 분류 규칙",description,body,footer,null,true);
+}
+async function rulesDialog(){
+  const version=++searchVersion;
+  rulesConfirmClear=false;
+  showDialog("저장된 분류 규칙","","<p class='muted' role='status'>저장된 규칙을 불러오는 중…</p>",btn("close","닫기"),null,true);
+  const rules=await call("listRules");
+  if(version!==searchVersion)return;
+  renderRulesDialog(rules);
+}
+async function deleteRuleItem(kind,index,button){
+  if(!currentRules)return;
+  const payload={kind};
+  if(kind==="placement"){const item=currentRules.placements[index];if(!item)return;payload.uid=item.uid;}
+  else if(kind==="relation"){const item=currentRules.relations[index];if(!item)return;payload.a=item.a;payload.b=item.b;}
+  else if(kind==="group"){const item=currentRules.groupNames[index];if(!item)return;payload.gid=item.gid;}
+  else if(kind==="courseTitle"){const item=currentRules.courseTitles[index];if(!item)return;payload.scope=item.scope;}
+  else return;
+  if(button)button.disabled=true;
+  const result=await call("deleteRule",payload);
+  if(result.deleted){rulesDirty=true;toast("분류 규칙을 해제했습니다.");}
+  rulesConfirmClear=false;
+  renderRulesDialog(result.rules);
+}
+async function clearAllRules(){
+  const result=await call("clearRules");
+  if(result.cleared){rulesDirty=true;toast("분류 규칙 "+result.cleared+"건을 초기화했습니다.");}
+  rulesConfirmClear=false;
+  renderRulesDialog(result.rules);
 }
 function renderSources(){
   const roots=data?.roots||[];
@@ -1156,6 +1230,10 @@ async function action(key){
     case "organize":return preview("organize",{destinationMode:options.folderMode});
     case "addSource":return addSource();
     case "sources":return sourcesDialog();
+    case "rules":return rulesDialog();
+    case "clearRulesAsk":rulesConfirmClear=true;if(currentRules)renderRulesDialog(currentRules);return;
+    case "clearRulesCancel":rulesConfirmClear=false;if(currentRules)renderRulesDialog(currentRules);return;
+    case "clearRulesConfirm":return clearAllRules();
     case "history":return historyDialog();
     case "retryRelated":return loadRelated();
     case "undo":return preview("undo");
@@ -1199,6 +1277,7 @@ document.addEventListener("click",async e=>{
     if(d.action)return await action(d.action);
     if(busy)return;
     if(d.removeRoot!==undefined){sourceDraft.roots.splice(Number(d.removeRoot),1);renderSources();return;}
+    if(d.ruleKind!==undefined)return await deleteRuleItem(d.ruleKind,Number(d.ruleIndex),el);
     if(d.view){if(d.view!=="search"&&!data)return await sourcesDialog();status("");view=d.view;scope=null;detailOpen=false;detailVersion++;render();return;}
     if(d.scope){setScope(d.scope);return;}
     if(d.tierFilter){tierFilter=d.tierFilter;document.querySelectorAll("[data-tier-filter]").forEach(b=>{const on=b.dataset.tierFilter===tierFilter;b.classList.toggle("active",on);b.setAttribute("aria-pressed",String(on));});paintTree();return;}
@@ -1265,7 +1344,7 @@ window.desktop.status(message=>{
   }
   if(busy&&typeof message==="string")status(message,false);
 });
-$("#dialog").addEventListener("cancel",()=>{searchVersion++;dialogAction=null;});
+$("#dialog").addEventListener("cancel",()=>{searchVersion++;dialogAction=null;currentRules=null;rulesConfirmClear=false;flushRulesChange();});
 $("#external-query").oninput=liveSearch;
 call("doubleClickTime").then(value=>{doubleClickMs=value;}).catch(()=>{});
 render();
