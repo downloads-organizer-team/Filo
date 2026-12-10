@@ -42,12 +42,15 @@
 
 ## 앱 구조
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/filo-stack-dark.png">
-  <img src="docs/filo-stack.png" alt="오프라인 CSP가 적용된 Electron 화면이 JSON 표준 입출력으로 Python 데스크톱 서비스에 요청하면, Everything 1.5 SDK가 NTFS 색인으로 파일명을 검색하고 정리 엔진이 URL·시간 세션·pypdf와 SQLite 피드백을 반영해 묶음을 추천하며, 중복·이동 계층이 병렬 SHA-256과 WAL·JSON 이력으로 안전하게 이동·복원합니다.">
-</picture>
+![Filo v2.0.0 시스템 아키텍처 구조도: 프론트엔드·데스크톱 셸(WebView2 UI와 5.7 MiB Tauri v2 Rust 셸), 백엔드 코어(Python 3.13 데스크톱 서비스, Everything 1.5 SDK, 정리 엔진, 중복·이동 계층), Windows OS·로컬 저장소(NTFS, SQLite 분류 피드백 DB, WAL·JSON 복원 이력)](docs/filo-stack.png)
 
-검색과 정리는 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(Tauri v2 인프로세스 IPC 전용 CSP, 외부 네트워크 차단). OS 내장 Microsoft Edge WebView2(Tauri v2) 화면이 JSON 표준 입출력으로 Python 정리 엔진과 통신하고, Everything 1.5 SDK가 NTFS 파일명 색인을 조회하며, 병렬 SHA-256 중복 정리와 Append-only WAL(`.wal`)·JSON 이력으로 중도 취소 롤백과 되돌리기를 보장합니다. [검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [구조도 제작 도구](https://github.com/caru-ini/stack-diagram)
+Filo v2.0은 **프론트엔드·셸 → 백엔드 코어 → OS·로컬 저장소**의 3계층으로 구성되며, 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(Tauri v2 인프로세스 IPC 전용 CSP, 외부 네트워크 차단).
+
+- **프론트엔드 · 데스크톱 셸 (`desktop/`, `src-tauri/`)** — OS 내장 Microsoft Edge WebView2 위에서 순수 HTML·CSS·JS 화면이 동작하고, 약 5.7 MiB 크기의 경량 Tauri v2(Rust) 셸이 창 관리·Win32 파일 아이콘 추출·파일 열기·폴더 선택을 처리합니다.
+- **백엔드 코어 (`organizer/`)** — Python 3.13 데스크톱 서비스가 JSON 표준 입출력(`stdin/stdout`)으로 요청을 받아 Everything 1.5 SDK 실시간 색인 검색, 파일명·연속 회차·시간 세션·`Zone.Identifier` 출처·`pypdf`/ZIP 분석, 병렬 SHA-256 중복 정리와 중도 취소 롤백을 수행합니다.
+- **Windows OS · 로컬 저장소 (`%LOCALAPPDATA%\MoaFileReview`)** — Windows NTFS 파일 시스템과 휴지통, SQLite 분류 피드백 DB(`feedback.sqlite3`), Append-only WAL(`.wal`)·JSON 복원 이력(`History/`)을 기기 내부에만 보관합니다.
+
+[검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [아키텍처·검증 가이드](docs/file-organizing.html)
 
 ## 소스에서 실행
 
