@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v2.0.0/Filo-2.0.0-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v2.0.0-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v2.0.0 Windows x64 설치 파일 받기"></a>
+  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v1.4.0/Filo-1.4.0-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v1.4.0-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v1.4.0 Windows x64 설치 파일 받기"></a>
 </p>
 <p align="center">
   <a href="#빠른-시작">빠른 시작</a> ·
@@ -42,9 +42,9 @@
 
 ## 앱 구조
 
-![Filo v2.0.0 시스템 아키텍처 구조도: 프론트엔드·데스크톱 셸(WebView2 UI와 5.7 MiB Tauri v2 Rust 셸), 백엔드 코어(Python 3.13 데스크톱 서비스, Everything 1.5 SDK, 정리 엔진, 중복·이동 계층), Windows OS·로컬 저장소(NTFS, SQLite 분류 피드백 DB, WAL·JSON 복원 이력)](docs/filo-stack.png)
+![Filo v1.4.0 시스템 아키텍처 구조도: 프론트엔드·데스크톱 셸(WebView2 UI와 5.7 MiB Tauri v2 Rust 셸), 백엔드 코어(Python 3.13 데스크톱 서비스, Everything 1.5 SDK, 정리 엔진, 중복·이동 계층), Windows OS·로컬 저장소(NTFS, SQLite 분류 피드백 DB, WAL·JSON 복원 이력)](docs/filo-stack.png)
 
-Filo v2.0은 **프론트엔드·셸 → 백엔드 코어 → OS·로컬 저장소**의 3계층으로 구성되며, 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(Tauri v2 인프로세스 IPC 전용 CSP, 외부 네트워크 차단).
+Filo v1.4는 **프론트엔드·셸 → 백엔드 코어 → OS·로컬 저장소**의 3계층으로 구성되며, 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(Tauri v2 인프로세스 IPC 전용 CSP, 외부 네트워크 차단).
 
 - **프론트엔드 · 데스크톱 셸 (`desktop/`, `src-tauri/`)** — OS 내장 Microsoft Edge WebView2 위에서 순수 HTML·CSS·JS 화면이 동작하고, 약 5.7 MiB 크기의 경량 Tauri v2(Rust) 셸이 창 관리·Win32 파일 아이콘 추출·파일 열기·폴더 선택을 처리합니다.
 - **백엔드 코어 (`organizer/`)** — Python 3.13 데스크톱 서비스가 JSON 표준 입출력(`stdin/stdout`)으로 요청을 받아 Everything 1.5 SDK 실시간 색인 검색, 파일명·연속 회차·시간 세션·`Zone.Identifier` 출처·`pypdf`/ZIP 분석, 병렬 SHA-256 중복 정리와 중도 취소 롤백을 수행합니다.

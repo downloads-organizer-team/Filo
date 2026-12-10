@@ -83,7 +83,7 @@ Source: "{#WebView2Bootstrapper}"; DestDir: "{tmp}"; Flags: deleteafterinstall; 
 #endif
 
 [InstallDelete]
-; Clean up the v1.x Electron runtime (~310 MiB) on in-place upgrades to v2.0+
+; Clean up the v1.0–v1.3 Electron runtime (~310 MiB) on in-place upgrades to v1.4+
 Type: filesandordirs; Name: "{app}\runtime"
 Type: files; Name: "{userprograms}\다운로드 정리\다운로드 정리.lnk"; Check: OwnsLegacyShortcut
 Type: dirifempty; Name: "{userprograms}\다운로드 정리"
@@ -98,6 +98,10 @@ Filename: "{tmp}\MicrosoftEdgeWebview2Setup.exe"; Parameters: "/silent /install"
 Filename: "{app}\Filo.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; WorkingDir: "{app}"; Flags: postinstall nowait skipifsilent
 
 [Code]
+const
+  WebView2Key32 = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+  WebView2Key64 = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
+
 function HasWebView2Version(RootKey: Integer; const SubKey: String): Boolean;
 var
   Ver: String;
@@ -106,9 +110,6 @@ begin
 end;
 
 function HasWebView2Runtime: Boolean;
-const
-  WebView2Key32 = 'SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
-  WebView2Key64 = 'SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 begin
   Result :=
     HasWebView2Version(HKEY_LOCAL_MACHINE, WebView2Key32) or
@@ -131,7 +132,7 @@ begin
   begin
     if MsgBox(
       '이 PC(Windows 10)에 Microsoft Edge WebView2 런타임이 설치되어 있지 않습니다.' + #13#10 +
-      'Filo 2.0은 경량 실행을 위해 Windows 기본 WebView2 런타임을 사용합니다.' + #13#10#13#10 +
+      'Filo 1.4는 경량 실행을 위해 Windows 기본 WebView2 런타임을 사용합니다.' + #13#10#13#10 +
       '공식 Microsoft WebView2 다운로드 페이지를 열고 설치를 계속할까요?',
       mbConfirmation, MB_YESNO) = IDYES then
     begin
