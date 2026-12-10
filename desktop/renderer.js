@@ -14,7 +14,7 @@ let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="ev
 const compactDetails=window.matchMedia("(max-width:1199px)");
 const expanded = new Set();
 let reviewIcons={},folderEditor=null,pickedKey="",renameTimer,doubleClickMs=500;
-let shownSearchRows=[],searchBackend="",searchTotal=0,searchNote="";
+let shownSearchRows=[],searchBackend="",searchTotal=0,searchNote="",searchBanner="";
 let inspectedSearch=null,renameCandidate="";
 const modifiedDate=new Intl.DateTimeFormat("ko-KR",{dateStyle:"medium",timeStyle:"short"});
 let folderBranches = new Map(), originalLayout = new Map(), layout = new Map(), layoutKey = "", layoutReady = false;
@@ -189,6 +189,21 @@ function fileTier(f){
   const destination=layout.get(f.id)||originalLayout.get(f.id);
   return !g?"hold":g.kind==="duplicate"?"duplicate":g.kind==="category"?"category":destination?.mode==="existing"?"reuse":"task";
 }
+function syncSearchBanner(){
+  const bar=$("#search-banner");
+  if(!bar)return;
+  bar.hidden=!searchBanner;
+  if(searchBanner)$("#search-banner-text").textContent=searchBanner;
+}
+function clearReviewState(notice=""){
+  data=null;groups=new Map();files=new Map();selected=new Set();expanded.clear();
+  folderBranches=new Map();originalLayout=new Map();layout=new Map();layoutKey="";layoutReady=false;
+  scope=null;query="";groupQuery="";tierFilter="all";reviewIcons={};
+  activeId=null;detailInfo=null;detailVersion++;detailOpen=false;relatedRows=null;relatedBusy=false;relatedError="";
+  searchBanner=notice;
+  view="search";
+  render();
+}
 function visibleFiles(){
   const q=query.trim().toLocaleLowerCase();
   return (data?.files||[]).filter(f=>(!q||f.name.toLocaleLowerCase().includes(q))&&(tierFilter==="all"||fileTier(f)===tierFilter));
@@ -221,6 +236,7 @@ async function scan(newOptions=options,openReview=true){
     const initIds=data.files.filter(f=>f.group&&selected.has(f.id)).map(f=>f.id);
     layoutKey=data.generation+"/"+initIds.join(",");
     tierFilter="all";
+    searchBanner="";
     reviewIcons={};
     const scanned=data;
     call("reviewIcons").then(icons=>{
@@ -496,7 +512,7 @@ function render(){
   $('[data-action="scan"]').hidden=searching||!data;
   $("#setup-label").textContent=searching?"파일 정리하기":"정리할 폴더 변경";
   document.querySelectorAll('.rail-section,.group-search,#group-nav').forEach(el=>el.hidden=searching);
-  if(searching){$("#external-query").focus();if(retryOnReturn)liveSearch();return;}
+  if(searching){syncSearchBanner();if(!$("#dialog")?.open)$("#external-query").focus();if(retryOnReturn)liveSearch();return;}
   if(!data)return;
   if(view==="review")review();
 }
@@ -515,8 +531,7 @@ function updateReviewBar(){
   const trashCount=eligible.filter(f=>current.get(f.id).mode==="trash").length;
   const deleteCount=eligible.filter(f=>current.get(f.id).mode==="delete").length;
   const moveCount=eligible.length-trashCount-deleteCount;
-  $("#organize").disabled=busy||!ready||!candidates.length;
-  $("#move-selected").disabled=busy||!ready||!eligible.length;
+  $("#move-selected").disabled=busy||!ready||!candidates.length;
   const folders=new Set(candidates.map(f=>folderBranches.get(f.group)));
   $("#review-count").textContent="폴더 "+folders.size+"개 · 파일 "+candidates.length+"개 선택";
   const blocked=candidates.length-eligible.length;
@@ -1052,8 +1067,13 @@ async function executePlan(token, mode="move", existingTask=null){
   }
   finally{endTask();setBusy(false);}
   const diskChanged=!report||Array.isArray(report)||!report.cancelled||((report.summary?.moved||0)+(report.summary?.trashed||0)+(report.summary?.deleted||0)+(report.summary?.rollbackFailed||0))>0;
+  if(diskChanged){
+    const notice=mode==="undo"
+      ?"파일 복원이 완료되었습니다. 다시 정리하려면 [파일 정리하기]를 누르세요."
+      :"파일 이동이 완료되었습니다. 다시 정리하려면 [파일 정리하기]를 누르세요.";
+    clearReviewState(notice);
+  }
   showExecutionResultDialog(report);
-  if(data&&diskChanged)scan(options,false).catch(errorDialog);
   if($("#external-query").value.trim()){
     if(view==="search")liveSearch();else retryOnReturn=true;
   }
@@ -1200,34 +1220,11 @@ async function action(key){
     case "scan":return scan();
     case "settings":return settingsDialog();
     case "all":return setScope("all");
-    case "moveSelected":{
-      if(busy||$("#move-selected").disabled)return;
-      setBusy(true);const task=beginTask("move","선택한 파일과 이동 경로 확인 중","check");
-      let result;
-      try{
-        result=await call("preview",{kind:"organize",files:moveCandidates().map(f=>f.id),destinationMode:options.folderMode,taskId:task.taskId});
-      }catch(e){
-        endTask();setBusy(false);
-        if(e.code==="cancelled"){toast(e.message||"작업을 취소했습니다.");return;}
-        throw e;
-      }
-      if(task.cancelling){
-        endTask();setBusy(false);
-        toast("작업을 취소했습니다.");return;
-      }
-      const activeRows=(result?.rows||[]).filter(row=>!row.skip);
-      if(!activeRows.length){
-        endTask();setBusy(false);
-        toast("이동할 파일이 없습니다. 미리보기에서 경로를 확인하세요.");return;
-      }
-      if(activeRows.some(row=>row.action==="trash"||row.action==="delete")){
-        endTask();setBusy(false);
-        showPreviewDialog("organize",result,{destinationMode:options.folderMode});return;
-      }
-      await executePlan(result.token,"move",task);
-      return;
-    }
-    case "organize":return preview("organize",{destinationMode:options.folderMode});
+    case "dismissBanner":searchBanner="";syncSearchBanner();return;
+    case "moveSelected":
+    case "organize":
+      if($("#move-selected")?.disabled)return;
+      return preview("organize",{destinationMode:options.folderMode});
     case "addSource":return addSource();
     case "sources":return sourcesDialog();
     case "rules":return rulesDialog();
