@@ -22,7 +22,7 @@ from organizer.analysis.scan_progress import tracked
 from organizer.files import feedback
 
 def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,roots=None,min_confidence=.7,progress=None,
-                       photos=True):
+                       photos=True,content_names=True):
     start=perf_counter()
     s=Study(Path(root).absolute(),deep)
     s.min_confidence=min_confidence
@@ -56,6 +56,9 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
         if group.title_kind in {"activity","batch","series","photos"}:
             for file in group.members:
                 if file.state=="1차 추천":file.note=group.title_note
+    if content_names:
+        from organizer.analysis import content_names as namer
+        namer.name_groups(s,stop,status)
     s.groups.sort(key=lambda g:(g.title,g.gid))
     s.ms=round((perf_counter()-start)*1000)
     return s
@@ -136,7 +139,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
                                dedupe=dedupe,dedupe_method=dedupe_method)
     study = discover_relations(root,recursive,deep,stop,status,course_covers=course_covers,
                                roots=roots,min_confidence=min_confidence,progress=progress,
-                               photos=photos)
+                               photos=photos,content_names=content_names)
     study.folder_mode = folder_mode
     study.dedupe = bool(dedupe)
     study.dedupe_method = dedupe_method

@@ -67,6 +67,8 @@ class File:
     taken: float | None = None
     gps: tuple[float,float] | None = None
     camera: str = ""
+    ocr_text: str = ""
+    content_text: str | None = None
     @property
     def name(self): return self.path.name
     @property

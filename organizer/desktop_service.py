@@ -29,6 +29,8 @@ def group_reason(group):
     if kind=="extension":return "확장자 · "+group.members[0].ext.upper()
     if kind=="batch":return "다운로드 시각 · "+group.title
     if kind=="photos":return "사진 속 촬영 기록 · 3시간 이내 간격"
+    if kind=="content":
+        return {"batch":"다운로드 시각","series":"이어지는 순번"}.get(getattr(group,"basis",""),"관련 파일")+" · 이름은 파일 내용에서"
     if kind=="manual":return "직접 지정 · "+group.title
     if kind=="folder":return "기존 폴더 · "+group.title
     if kind in {"filename","activity"} or group.title_note.startswith(("모든 파일 이름","파일명에 반복된")):
