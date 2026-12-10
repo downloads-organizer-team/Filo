@@ -28,6 +28,11 @@ def assign_title(study,group,rules,read_covers=False):
         return
     if group.title_kind=="header" and group.title:
         return
+    from organizer.analysis import signals
+    found=signals.title(study,group)
+    if found:
+        group.title,group.title_note,group.title_kind=found
+        return
     activities=[study.activities[f.index] for f in group.members]
     named_activity=all(activities) and len({a.title.casefold() for a in activities})==1
     if named_activity:

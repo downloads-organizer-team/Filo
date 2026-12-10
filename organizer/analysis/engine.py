@@ -33,7 +33,10 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
     saved=feedback.load(s.files);s.revision=saved.revision
     rules=Constraints(s.files,saved);s.rules=rules
     rules.hold.update(f.index for f in s.files if f.hold_reason)
-    prepare(s);build(s,stop,status,progress)
+    prepare(s)
+    from organizer.analysis import signals
+    signals.prepare(s)
+    build(s,stop,status,progress)
     provisional=make(s,agglomerate(s,rules,stop,status,progress),rules)
     status("후보 묶음 비교 중")
     s.groups=detect(s,provisional,rules,progress)

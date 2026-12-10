@@ -208,8 +208,10 @@ def compare(s,i,j,details=False):
         batch=bool(s.opaque_formats[i] and s.opaque_formats[i][1]>=16 and s.opaque_formats[i]==s.opaque_formats[j]
                    and a.ext==b.ext and a.path.parent==b.path.parent and (close_downloads or same_origin_creation))
         score=.82 if batch else 0.
+    from organizer.analysis import signals
+    score=signals.adjust(s,i,j,score)
     if activity<0 or task_conflict(s,i,j):score=min(score,.45)
-    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch)
+    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch,pattern=signals.relation(s,i,j))
     return round(100*score)
 
 def _normalize_particles(files):
