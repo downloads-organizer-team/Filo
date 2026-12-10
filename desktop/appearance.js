@@ -12,7 +12,9 @@ const appearance=(()=>{
   }
   paint(matchMedia("(prefers-color-scheme: dark)").matches?"dark":"light");
   window.desktop.onThemeChanged(paint);
-  apply();
+  Promise.resolve(apply()).catch(()=>{}).finally(()=>{
+    if(typeof window.desktop.ready==="function")requestAnimationFrame(()=>window.desktop.ready());
+  });
   return {
     get theme(){return theme;},
     get size(){return size;},

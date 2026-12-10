@@ -89,7 +89,7 @@
 
 ## 설치와 내장 검색 {#distribution}
 
-v1.2.0 설치 파일은 Electron, Python, Everything 엔진과 SDK를 함께 설치하고 시작 메뉴에 **다운로드 정리**를 등록합니다. 앱은 현재 계정으로 전용 검색 엔진을 실행합니다. 색인이 준비되면 마지막 검색어로 조회합니다. 앱을 닫으면 전용 엔진도 종료합니다. 다음 실행에서는 `%LOCALAPPDATA%\MoaFileReview\Search`의 색인을 열고 변경 사항을 다시 확인합니다. [설치 설정](../packaging/windows.iss)
+v2.0.0 설치 파일은 경량 Tauri v2 실행 파일(`Filo.exe`, OS 내장 WebView2 사용), Python 3.13.14 임베디드 런타임, Everything 엔진과 SDK를 함께 설치하고 시작 메뉴에 **Filo**를 등록합니다. v1.x에서 업그레이드하면 구 Electron `runtime/` 폴더를 자동 정리합니다. 앱은 현재 계정으로 전용 검색 엔진을 실행합니다. 색인이 준비되면 마지막 검색어로 조회합니다. 앱을 닫으면 전용 엔진도 종료합니다. 다음 실행에서는 `%LOCALAPPDATA%\MoaFileReview\Search`의 색인을 열고 변경 사항을 다시 확인합니다. [설치 설정](../packaging/windows.iss)
 
 엔진과 SDK는 저작권과 허가 고지를 보존하면 상업적 사용과 재배포를 허용합니다. 설치판에는 엔진 원본, PCRE의 조건·면책 문구를 포함한 엔진 고지, SDK 고지가 들어 있습니다. [엔진과 PCRE 고지](../vendor/everything/License.txt) · [SDK 고지](../vendor/Everything3-LICENSE.txt)
 
