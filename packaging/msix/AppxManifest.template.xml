@@ -7,7 +7,7 @@
   <Identity
     Name="FiloTeam.Filo-FileOrganizer"
     Publisher="CN=REPLACE_WITH_PARTNER_CENTER_PUBLISHER_ID"
-    Version="1.3.2.0"
+    Version="1.3.3.0"
     ProcessorArchitecture="x64" />
   <Properties>
     <DisplayName>Filo - File Organizer</DisplayName>
