@@ -165,10 +165,18 @@ function close(){searchVersion++;if($("#dialog").open)$("#dialog").close();dialo
 function errorDialog(e){showDialog("작업을 확인해 주세요","",'<p class="muted">'+esc(e.message||String(e))+'</p>');}
 function setScope(id){
   if(!data)return sourcesDialog();
-  view="review";scope=id==="all"?null:id;query="";
-  if(scope)expanded.add(folderBranches.get(scope)||scope);
+  const target=id==="all"?null:id;
+  const branch=target?(folderBranches.get(target)||target):null;
+  if(view==="review"&&branch&&expanded.has(branch)){
+    expanded.delete(branch);
+    if(scope===target)scope=null;
+    render();
+    return;
+  }
+  view="review";scope=target;query="";
+  if(branch)expanded.add(branch);
   render();
-  if(scope)document.querySelector('[data-tree="'+CSS.escape(folderBranches.get(scope)||scope)+'"]')?.scrollIntoView({block:"nearest"});
+  if(branch)document.querySelector('[data-tree="'+CSS.escape(branch)+'"]')?.scrollIntoView({block:"nearest"});
 }
 function visibleFiles(){
   const q=query.trim().toLocaleLowerCase();
@@ -409,7 +417,7 @@ function render(){
   $(".review-bar").hidden=view!=="review";$("#root-path").hidden=searching||!data;
   $('[data-action="scan"]').hidden=searching||!data;
   $("#setup-label").textContent=searching?"파일 정리하기":"정리할 폴더 변경";
-  document.querySelectorAll('.rail-section,.group-search,#group-nav,.advanced').forEach(el=>el.hidden=searching);
+  document.querySelectorAll('.rail-section,.group-search,#group-nav').forEach(el=>el.hidden=searching);
   if(searching){$("#external-query").focus();if(retryOnReturn)liveSearch();return;}
   if(!data)return;
   if(view==="review")review();
@@ -1028,8 +1036,7 @@ function showPreviewDialog(kind, result, args={}){
   const panels=[];
   const dupPanel=(label,sub,glyph,list)=>{
     if(!list.length)return;
-    const openAttr=list.length<=5?" open":"";
-    panels.push('<details class="result-group"'+openAttr+'><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon(glyph)+'<strong>'+esc(label)+'</strong><span class="result-group-path">'+esc(sub)+'</span><b>'+fmt(list.length)+'개</b></summary><ul class="result-file-list">'+
+    panels.push('<details class="result-group"><summary><span class="disclosure-hit" aria-hidden="true"></span>'+icon(glyph)+'<strong>'+esc(label)+'</strong><span class="result-group-path">'+esc(sub)+'</span><b>'+fmt(list.length)+'개</b></summary><ul class="result-file-list">'+
       list.map(f=>'<li class="move-row" title="'+esc("현재: "+f.source+"\n보존 대표: "+f.target)+'">'+esc(f.name)+'<span class="result-file-meta"> · 대표 보존: '+esc(baseName(f.target))+'</span></li>').join("")+
       '</ul></details>');
   };
