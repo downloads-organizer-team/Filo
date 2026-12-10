@@ -367,6 +367,8 @@ async function sourcesDialog(){
         '<label class="setting"><span><strong>확장자별로만 정리</strong><small id="extension-help"></small></span><input type="checkbox" class="toggle" id="opt-extension" '+(isExt?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-universal"><span><strong>남은 파일을 종류별로 정리</strong><small>작업 묶음에 들어가지 않은 파일을 문서·이미지·압축 등으로 분류합니다.</small></span><input type="checkbox" class="toggle" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-deep"><span><strong>애매한 파일의 본문 일부 확인</strong><small>파일명만으로 애매한 문서의 첫 페이지와 제목 일부를 참고합니다.</small></span><input type="checkbox" class="toggle" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
+        // OCR is off by default: reading many images makes the first scan slow.
+        '<label class="setting'+(sourceDraft.ocrReady?"":" disabled")+'" id="wrap-ocr"><span><strong>스크린샷·캡처 이미지 속 글자 읽기 (OCR)</strong><small>'+esc(sourceDraft.ocrNote||"")+'</small></span><input type="checkbox" class="toggle" id="opt-ocr" '+(sourceDraft.ocr===true&&sourceDraft.ocrReady?"checked":"")+(sourceDraft.ocrReady?"":" disabled")+'></label>'+
       '</div>'+
     '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
@@ -374,7 +376,8 @@ async function sourcesDialog(){
       const byExtension=$("#opt-extension").checked;
       const draft={...sourceDraft,groupBy:byExtension?"extension":"related",folderMode:$('[name="folder-mode"]:checked').value,
         minConfidence:Number($('[name="min-confidence"]:checked').value),deep:byExtension?false:$("#opt-deep").checked,covers:false,
-        universal:byExtension?false:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
+        universal:byExtension?false:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash",
+        ocr:!byExtension&&$("#opt-ocr").checked};
       close();return scan(draft);
     });
   function describe(){
@@ -383,6 +386,7 @@ async function sourcesDialog(){
     $("#min-description").hidden=byExtension;
     $("#wrap-universal").hidden=byExtension;
     $("#wrap-deep").hidden=byExtension;
+    $("#wrap-ocr").hidden=byExtension;
     $("#extra-card").classList.toggle("ext-only",byExtension);
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
     $("#extension-help").textContent=byExtension

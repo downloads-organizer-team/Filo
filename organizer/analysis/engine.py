@@ -22,7 +22,7 @@ from organizer.analysis.scan_progress import tracked
 from organizer.files import feedback
 
 def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:None,*,course_covers=None,roots=None,min_confidence=.7,progress=None,
-                       photos=True,content_names=True):
+                       photos=True,ocr=False,content_names=True):
     start=perf_counter()
     s=Study(Path(root).absolute(),deep)
     s.min_confidence=min_confidence
@@ -35,6 +35,9 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
         status("사진 촬영 기록 확인 중")
         for f in tracked(s.files,progress):
             stop();camera.read(f)
+    if ocr:
+        from organizer.analysis import ocr as reader
+        reader.recognize(s,stop,status,progress)
     status("파일 비교 준비 중")
     saved=feedback.load(s.files);s.revision=saved.revision
     rules=Constraints(s.files,saved);s.rules=rules
@@ -44,6 +47,10 @@ def discover_relations(root,recursive=False,deep=True,stop=lambda:None,status=la
     signals.prepare(s)
     if photos:
         s.photo_events=camera.events(s.files)
+    if any(f.ocr_text for f in s.files):
+        from organizer.analysis import ocr as reader
+        s.ocr_vectors,s.ocr_full=reader.vectors(s)
+        reader.prune(s)
     build(s,stop,status,progress)
     provisional=make(s,agglomerate(s,rules,stop,status,progress),rules)
     status("후보 묶음 비교 중")
@@ -139,7 +146,7 @@ def analyze(root,recursive=False,deep=True,stop=lambda:None,status=lambda text:N
                                dedupe=dedupe,dedupe_method=dedupe_method)
     study = discover_relations(root,recursive,deep,stop,status,course_covers=course_covers,
                                roots=roots,min_confidence=min_confidence,progress=progress,
-                               photos=photos,content_names=content_names)
+                               photos=photos,ocr=ocr,content_names=content_names)
     study.folder_mode = folder_mode
     study.dedupe = bool(dedupe)
     study.dedupe_method = dedupe_method

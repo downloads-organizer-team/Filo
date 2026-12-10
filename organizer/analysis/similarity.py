@@ -212,10 +212,14 @@ def compare(s,i,j,details=False):
     events=getattr(s,"photo_events",None)
     photo=bool(events) and events[i] is not None and events[i]==events[j]
     if photo:score=max(score,.85)
+    # Text read inside a screenshot names the same work as another file (ocr.py).
+    from organizer.analysis.ocr import link as ocr_link
+    seen=ocr_link(s,i,j)
+    if seen:score=max(score,min(.85,.55+.35*seen))
     from organizer.analysis import signals
     score=signals.adjust(s,i,j,score)
     if activity<0 or task_conflict(s,i,j):score=min(score,.45)
-    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch,photo=photo,pattern=signals.relation(s,i,j))
+    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch,photo=photo,ocr=round(seen,3),pattern=signals.relation(s,i,j))
     return round(100*score)
 
 def _normalize_particles(files):

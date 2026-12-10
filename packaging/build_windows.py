@@ -39,6 +39,7 @@ def stage_application(stage):
         asset = path.parts[0] == "vendor" or name in {
             "desktop/assets/downloads.ico",
             "organizer/analysis/terms.json",
+            "organizer/analysis/ocr_windows.ps1",
             "demo.zip",
             "icons/brand.png",
             "LICENSE",

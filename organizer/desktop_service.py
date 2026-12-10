@@ -93,14 +93,17 @@ class Desktop:
         minimum,mode=storage.organization_options()
         dedupe,dedupe_method=storage.dedupe_options()
         universal=storage.universal_option()
+        from organizer.analysis import ocr
+        ocr_ready,ocr_note=ocr.status()
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
                            minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
-                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal)
+                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal,
+                           **storage.feature_options(),ocrReady=ocr_ready,ocrNote=ocr_note)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
         settings=self.options()
-        for key in ("deep","covers","universal"):
+        for key in ("deep","covers","universal",*storage.FEATURES):
             if isinstance(args.get(key),bool):settings[key]=args[key]
         dedupe,dedupe_method=storage.validate_dedupe(
             args.get("dedupe",settings["dedupe"]),
@@ -124,7 +127,8 @@ class Desktop:
         study=engine.analyze(settings["roots"][0],False,settings["deep"],check,reporter.stage,progress=progress,
                              course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,
                              folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
-                             universal=settings["universal"])
+                             universal=settings["universal"],
+                             ocr=settings["ocr"] and settings["ocrReady"])
         reporter.stage("정리 목록 준비 중")
         if study.last_plan or not study.groups:
             plan = study.last_plan
@@ -136,7 +140,8 @@ class Desktop:
         layout=layout_rows(plan)
         check()
         storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
-                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"])
+                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"],
+                                 features={k:settings[k] for k in storage.FEATURES})
         self.study=study
         self.folder_ids={}
         for group in study.groups:

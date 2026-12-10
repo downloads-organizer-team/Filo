@@ -121,7 +121,8 @@ def _extra_pair(study,i,j):
     if events and events[i] is not None and events[i]==events[j]:return True
     from organizer.analysis import signals
     if signals.relation(study,i,j):return True
-    return False
+    from organizer.analysis.ocr import link
+    return link(study,i,j)>0
 
 def agglomerate(study,rules,stop,status=lambda text:None,progress=None):
     cutoff=round(100*profile_for(study.min_confidence).cutoff)

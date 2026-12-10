@@ -147,6 +147,9 @@ class ScanOptions(TypedDict):
     dedupe: bool
     dedupeMethod: str
     universal: bool
+    ocr: bool
+    ocrReady: bool
+    ocrNote: str
 
 
 class FileRow(TypedDict):
