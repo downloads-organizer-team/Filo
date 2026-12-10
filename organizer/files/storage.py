@@ -134,8 +134,22 @@ def universal_option():
     return False
 
 
+FEATURES={"semantic":False,"photos":True,"ocr":True,"contentNames":True,"nameModel":True}
+
+
+def feature_options():
+    """Optional analyses: PC 안 AI, 사진 촬영 기록, OCR, 내용으로 이름 짓기, 이름 짓기 모델."""
+    try:
+        value=json.loads((HOME/"download-settings.json").read_text(encoding="utf-8"))
+        if not isinstance(value,dict):value={}
+    except (OSError,ValueError):
+        value={}
+    return {key:(value.get(key) is True if not default else value.get(key) is not False)
+            for key,default in FEATURES.items()}
+
+
 def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,mode=None,group_by=None,
-                     dedupe=None,dedupe_method=None,universal=None):
+                     dedupe=None,dedupe_method=None,universal=None,features=None):
     old_min,old_mode=organization_options()
     old_dedupe,old_method=dedupe_options()
     old_universal=universal_option()
@@ -149,7 +163,8 @@ def remember_options(recursive,deep,course_covers=True,roots=None,minimum=None,m
                                                groupBy=group_by or grouping_option(),
                                                dedupe=old_dedupe if dedupe is None else dedupe,
                                                dedupeMethod=old_method if dedupe_method is None else dedupe_method,
-                                               universal=old_universal if universal is None else universal))
+                                               universal=old_universal if universal is None else universal,
+                                               **{**feature_options(),**(features or {})}))
     except OSError:pass
 
 def sample():

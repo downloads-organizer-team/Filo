@@ -208,8 +208,23 @@ def compare(s,i,j,details=False):
         batch=bool(s.opaque_formats[i] and s.opaque_formats[i][1]>=16 and s.opaque_formats[i]==s.opaque_formats[j]
                    and a.ext==b.ext and a.path.parent==b.path.parent and (close_downloads or same_origin_creation))
         score=.82 if batch else 0.
+    # Camera photos taken together: an outing, a meeting, a whiteboard (photos.py).
+    events=getattr(s,"photo_events",None)
+    photo=bool(events) and events[i] is not None and events[i]==events[j]
+    if photo:score=max(score,.85)
+    # Text read inside a screenshot names the same work as another file (ocr.py).
+    from organizer.analysis.ocr import link as ocr_link
+    seen=ocr_link(s,i,j)
+    if seen:score=max(score,min(.85,.55+.35*seen))
+    # Names with no shared word but the same meaning, e.g. 암호학 / cryptography (semantic.py).
+    meaning=getattr(s,"meanings",{}).get((i,j) if i>j else (j,i),0.)
+    if meaning:
+        from organizer.analysis.semantic import THRESHOLD
+        score=max(score,min(.80,.62+(meaning-THRESHOLD)))
+    from organizer.analysis import signals
+    score=signals.adjust(s,i,j,score)
     if activity<0 or task_conflict(s,i,j):score=min(score,.45)
-    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch)
+    if details:return dict(literal=lex,semantic=sem,string=char,context=context,sequence=seq,series=series,folder=same_dir,time=timing,source=host,source_page=source_page,url_sim=url_sim,session=same_session,version=version,course=0,task=task,activity=activity==1,batch=batch,photo=photo,ocr=round(seen,3),meaning=round(meaning,3),pattern=signals.relation(s,i,j))
     return round(100*score)
 
 def _normalize_particles(files):

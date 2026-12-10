@@ -112,7 +112,18 @@ def supported_pair(study,i,j):
             or same_session
             or url_sim >= 0.45
             or (study.source_pages[i] and study.source_pages[i]==study.source_pages[j])
-            or not study.vectors[i].literal.keys().isdisjoint(study.vectors[j].literal))
+            or not study.vectors[i].literal.keys().isdisjoint(study.vectors[j].literal)
+            or _extra_pair(study,i,j))
+
+def _extra_pair(study,i,j):
+    """Photos taken together, screenshot text naming a file, or names with the same meaning."""
+    events=getattr(study,"photo_events",None)
+    if events and events[i] is not None and events[i]==events[j]:return True
+    from organizer.analysis import signals
+    if signals.relation(study,i,j):return True
+    if (i,j) in getattr(study,"meanings",{}) or (j,i) in getattr(study,"meanings",{}):return True
+    from organizer.analysis.ocr import link
+    return link(study,i,j)>0
 
 def agglomerate(study,rules,stop,status=lambda text:None,progress=None):
     cutoff=round(100*profile_for(study.min_confidence).cutoff)

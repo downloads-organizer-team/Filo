@@ -9,6 +9,12 @@ let data=null,groups=new Map(),files=new Map(),view="search",scope=null,query=""
 let selected=new Set(),busy=false,activeTask=null,taskTimer=null,taskSeq=0,toastTimer,dialogAction=null;
 let currentRules=null,rulesDirty=false,rulesConfirmClear=false;
 let options={recursive:false,deep:true,covers:false,roots:[],folderMode:"reuse",minConfidence:0.7,dedupe:true,dedupeMethod:"trash",universal:false};
+const AI_OPTIONS=[["semantic","뜻이 같은 파일명 연결 (PC 안 AI 모델)",""],
+  ["photos","사진 촬영 기록으로 같은 때 찍은 사진 묶기","사진 파일 안에 적힌 촬영 시각과 장소로 묶습니다."],
+  ["ocr","스크린샷·캡처 이미지 속 글자 읽기 (OCR)",""],
+  ["contentNames","이름 단서가 없는 묶음은 파일 내용으로 이름 짓기","파일 앞부분에서 여러 파일에 공통으로 나온 표현을 이름으로 씁니다."],
+  ["nameModel","작은 생성형 모델이 파일 내용을 읽고 이름 짓기 (선택 설치)",""]];
+const AI_READY={semantic:"semanticReady",ocr:"ocrReady",nameModel:"nameModelReady"};
 let sourceDraft=null,searchVersion=0,liveVersion=0,searchTimer,retryOnReturn=false;
 let activeId=null,detailInfo=null,detailVersion=0,detailOpen=false,detailTab="evidence",relatedRows=null,relatedBusy=false,relatedError="";
 const compactDetails=window.matchMedia("(max-width:1199px)");
@@ -367,6 +373,10 @@ async function sourcesDialog(){
         '<label class="setting"><span><strong>확장자별로만 정리</strong><small id="extension-help"></small></span><input type="checkbox" class="toggle" id="opt-extension" '+(isExt?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-universal"><span><strong>남은 파일을 종류별로 정리</strong><small>작업 묶음에 들어가지 않은 파일을 문서·이미지·압축 등으로 분류합니다.</small></span><input type="checkbox" class="toggle" id="opt-universal" '+(sourceDraft.universal===true?"checked":"")+'></label>'+
         '<label class="setting" id="wrap-deep"><span><strong>애매한 파일의 본문 일부 확인</strong><small>파일명만으로 애매한 문서의 첫 페이지와 제목 일부를 참고합니다.</small></span><input type="checkbox" class="toggle" id="opt-deep" '+(sourceDraft.deep!==false?"checked":"")+'></label>'+
+        '<div id="wrap-ai">'+AI_OPTIONS.map(([k,t,d])=>{
+          const off=k in AI_READY&&!sourceDraft[AI_READY[k]];
+          const note=k in AI_READY?(sourceDraft[AI_READY[k].replace("Ready","Note")]||""):d;
+          return '<label class="setting'+(off?" disabled":"")+'"><span><strong>'+esc(t)+'</strong><small>'+esc(note)+'</small></span><input type="checkbox" class="toggle" id="opt-'+k+'" '+(sourceDraft[k]&&!off?"checked":"")+(off?" disabled":"")+'></label>';}).join("")+'</div>'+
       '</div>'+
     '</details>',
     btn("close","취소")+btn("submitDialog","분석 시작","arrow-right",true),()=>{
@@ -375,6 +385,7 @@ async function sourcesDialog(){
       const draft={...sourceDraft,groupBy:byExtension?"extension":"related",folderMode:$('[name="folder-mode"]:checked').value,
         minConfidence:Number($('[name="min-confidence"]:checked').value),deep:byExtension?false:$("#opt-deep").checked,covers:false,
         universal:byExtension?false:$("#opt-universal").checked,dedupe:dedupeChoice!=="off",dedupeMethod:dedupeChoice==="delete"?"delete":"trash"};
+      for(const [k] of AI_OPTIONS){const box=$("#opt-"+k);draft[k]=box.disabled?sourceDraft[k]:box.checked;}
       close();return scan(draft);
     });
   function describe(){
@@ -383,6 +394,7 @@ async function sourcesDialog(){
     $("#min-description").hidden=byExtension;
     $("#wrap-universal").hidden=byExtension;
     $("#wrap-deep").hidden=byExtension;
+    $("#wrap-ai").hidden=byExtension;
     $("#extra-card").classList.toggle("ext-only",byExtension);
     $("#min-description").textContent=nearestPreset(Number($('[name="min-confidence"]:checked').value))[3];
     $("#extension-help").textContent=byExtension

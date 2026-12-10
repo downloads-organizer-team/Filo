@@ -9,6 +9,7 @@
 | **Everything** (+ **PCRE**) | 1.5.0.1424b x64 ([voidtools](https://www.voidtools.com/)) | MIT (Everything) · BSD-3-Clause (PCRE) | [vendor/everything/License.txt](vendor/everything/License.txt) |
 | **Everything SDK** (`Everything3_x64.dll`) | 3.0.1.12 ([voidtools/everything_sdk3](https://github.com/voidtools/everything_sdk3/releases/tag/3.0.1.12)) | MIT | [vendor/Everything3-LICENSE.txt](vendor/Everything3-LICENSE.txt) |
 | **pypdf** | 6.21.4 ([py-pdf/pypdf](https://github.com/py-pdf/pypdf), `vendor/pypdf.zip`) | BSD-3-Clause | [vendor/pypdf-LICENSE.txt](vendor/pypdf-LICENSE.txt) |
+| **olefile** | 0.47 ([decalage2/olefile](https://github.com/decalage2/olefile), `vendor/olefile.zip`, HWP 미리보기 읽기) | BSD-2-Clause | [vendor/olefile-LICENSE.txt](vendor/olefile-LICENSE.txt) |
 | **Pretendard** (`PretendardVariable.woff2`) | [orioncactus/pretendard](https://github.com/orioncactus/pretendard) | SIL Open Font License 1.1 | [desktop/assets/Pretendard-LICENSE.txt](desktop/assets/Pretendard-LICENSE.txt) |
 | **Phosphor Icons** (`Phosphor.woff2`) | [phosphor-icons](https://phosphoricons.com/) | MIT | [desktop/assets/Phosphor-LICENSE.txt](desktop/assets/Phosphor-LICENSE.txt) |
 
@@ -20,6 +21,13 @@
 | --- | --- | --- | --- |
 | **Electron** (+ Chromium, Node.js) | 45.3.3 ([electron/electron](https://github.com/electron/electron/releases/tag/v45.3.3)) | MIT (Electron) · Chromium/Node.js 각 오픈소스 라이선스 | `runtime/LICENSE`, `runtime/LICENSES.chromium.html` |
 | **Python (Windows embeddable)** | 3.13.14 ([python.org](https://www.python.org/downloads/release/python-31314/)) | Python Software Foundation License Version 2 (OpenSSL · SQLite · libffi 등 번들 구성 요소 고지 포함) | `python/LICENSE.txt` |
+
+## 따로 내려받는 선택 구성 요소
+
+| 구성 요소 | 용도 | 라이선스 |
+|---|---|---|
+| multilingual-e5-small-ko-v2 (ONNX int8) | 뜻이 같은 파일명 연결 (`requirements-ai.txt`의 onnxruntime·tokenizers·numpy로 실행) | Apache-2.0 |
+| Qwen2.5-0.5B-Instruct (ONNX, `tools/get_namer_model.ps1`) | 파일 내용으로 폴더 이름 짓기 | Apache-2.0 |
 
 ## 참고 사항
 

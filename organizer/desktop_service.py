@@ -28,6 +28,9 @@ def group_reason(group):
         return group.destination_reason+" · "+group.destination.name
     if kind=="extension":return "확장자 · "+group.members[0].ext.upper()
     if kind=="batch":return "다운로드 시각 · "+group.title
+    if kind=="photos":return "사진 속 촬영 기록 · 3시간 이내 간격"
+    if kind=="content":
+        return {"batch":"다운로드 시각","series":"이어지는 순번"}.get(getattr(group,"basis",""),"관련 파일")+" · 이름은 파일 내용에서"
     if kind=="manual":return "직접 지정 · "+group.title
     if kind=="folder":return "기존 폴더 · "+group.title
     if kind in {"filename","activity"} or group.title_note.startswith(("모든 파일 이름","파일명에 반복된")):
@@ -90,14 +93,20 @@ class Desktop:
         minimum,mode=storage.organization_options()
         dedupe,dedupe_method=storage.dedupe_options()
         universal=storage.universal_option()
+        from organizer.analysis import ocr, namer, semantic
+        semantic_ready,semantic_note=semantic.status()
+        ocr_ready,ocr_note=ocr.status()
+        model_ready,model_note=namer.status()
         return ScanOptions(recursive=False,deep=deep,covers=covers,roots=storage.source_roots(),
                            minConfidence=minimum,folderMode=mode,groupBy=storage.grouping_option(),
-                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal)
+                           dedupe=dedupe,dedupeMethod=dedupe_method,universal=universal,
+                           **storage.feature_options(),semanticReady=semantic_ready,semanticNote=semantic_note,
+                           ocrReady=ocr_ready,ocrNote=ocr_note,nameModelReady=model_ready,nameModelNote=model_note)
 
     def scan(self,args) -> ScanResult:
         self.name_edit=None
         settings=self.options()
-        for key in ("deep","covers","universal"):
+        for key in ("deep","covers","universal",*storage.FEATURES):
             if isinstance(args.get(key),bool):settings[key]=args[key]
         dedupe,dedupe_method=storage.validate_dedupe(
             args.get("dedupe",settings["dedupe"]),
@@ -121,7 +130,11 @@ class Desktop:
         study=engine.analyze(settings["roots"][0],False,settings["deep"],check,reporter.stage,progress=progress,
                              course_covers=settings["covers"],roots=settings["roots"],min_confidence=minimum,
                              folder_mode=mode,group_by=group_by,dedupe=dedupe,dedupe_method=dedupe_method,
-                             universal=settings["universal"])
+                             universal=settings["universal"],
+                             semantic=settings["semantic"] and settings["semanticReady"],
+                             photos=settings["photos"],ocr=settings["ocr"] and settings["ocrReady"],
+                             content_names=settings["contentNames"],
+                             name_model=settings["nameModel"] and settings["nameModelReady"])
         reporter.stage("정리 목록 준비 중")
         if study.last_plan or not study.groups:
             plan = study.last_plan
@@ -133,7 +146,8 @@ class Desktop:
         layout=layout_rows(plan)
         check()
         storage.remember_options(False,settings["deep"],settings["covers"],settings["roots"],minimum,mode,group_by,
-                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"])
+                                 dedupe=dedupe,dedupe_method=dedupe_method,universal=settings["universal"],
+                                 features={k:settings[k] for k in storage.FEATURES})
         self.study=study
         self.folder_ids={}
         for group in study.groups:

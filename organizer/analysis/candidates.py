@@ -21,12 +21,29 @@ def _series_prefix_title(members):
         return prefixes[0]
     return ""
 
+def _representative(study,members):
+    if not getattr(study,"semantic_vectors",None):return None
+    from organizer.analysis.semantic import representative
+    return representative(study,members)
+
 def assign_title(study,group,rules,read_covers=False):
     if group.gid in rules.names:
         group.title,group.title_note=rules.names[group.gid],"사용자가 지정한 그룹 이름"
         group.title_kind="manual"
         return
     if group.title_kind=="header" and group.title:
+        return
+    events=getattr(study,"photo_events",None)
+    if events and events[group.members[0].index] is not None and len({events[f.index] for f in group.members})==1:
+        if not set.intersection(*(set(study.vectors[f.index].literal) for f in group.members)):
+            from organizer.analysis.photos import title as photo_title
+            group.title,group.title_note=photo_title(group.members)
+            group.title_kind="photos"
+            return
+    from organizer.analysis import signals
+    found=signals.title(study,group)
+    if found:
+        group.title,group.title_note,group.title_kind=found
         return
     activities=[study.activities[f.index] for f in group.members]
     named_activity=all(activities) and len({a.title.casefold() for a in activities})==1
@@ -88,6 +105,10 @@ def assign_title(study,group,rules,read_covers=False):
         group.title_note="모든 파일 이름에 공통으로 나타난 주제 · "+group.title
     elif context:
         group.title=max(context,key=lambda k:(context[k],len(LEXICON[k])))
+    elif (picked:=_representative(study,group.members)):
+        group.title=picked
+        group.title_kind="meaning"
+        group.title_note="PC 안 AI가 고른 대표 주제 · 그룹 이름을 확인하세요"
     else:
         topics=[]
         for token,_ in literal.most_common(2):

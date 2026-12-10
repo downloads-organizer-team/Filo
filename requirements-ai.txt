@@ -1,0 +1,5 @@
+# 선택 기능: PC 안 AI 모델로 뜻이 같은 파일명 연결
+# python -m pip install -r requirements-ai.txt
+numpy
+onnxruntime
+tokenizers

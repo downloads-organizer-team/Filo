@@ -64,6 +64,11 @@ class File:
     digest: str = ""
     hold_reason: str = ""
     duplicate_of: File | None = None
+    taken: float | None = None
+    gps: tuple[float,float] | None = None
+    camera: str = ""
+    ocr_text: str = ""
+    content_text: str | None = None
     @property
     def name(self): return self.path.name
     @property
@@ -142,6 +147,17 @@ class ScanOptions(TypedDict):
     dedupe: bool
     dedupeMethod: str
     universal: bool
+    semantic: bool
+    semanticReady: bool
+    semanticNote: str
+    photos: bool
+    ocr: bool
+    ocrReady: bool
+    ocrNote: str
+    contentNames: bool
+    nameModel: bool
+    nameModelReady: bool
+    nameModelNote: str
 
 
 class FileRow(TypedDict):

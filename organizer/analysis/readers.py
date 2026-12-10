@@ -263,14 +263,28 @@ def course_cover(members):
         title=""
     return title,source
 
-READERS={"pdf":pdf,"zip":zip_archive,**dict.fromkeys(("docx","pptx","xlsx","hwpx"),office),
+def hwp(path):
+    """HWP 5 keeps a plain-text preview of the opening page in the PrvText stream."""
+    vendor=str(APP_ROOT / "vendor" / "olefile.zip")
+    if vendor not in sys.path:sys.path.insert(0,vendor)
+    import olefile
+    if not olefile.isOleFile(str(path)):return ""
+    with olefile.OleFileIO(str(path)) as ole:
+        if not ole.exists("PrvText"):return ""
+        with ole.openstream("PrvText") as stream:data=stream.read(16384)
+    text=data.decode("utf-16-le",errors="ignore")
+    # The preview marks table cells and fields with <...>; keep the words.
+    text=re.sub(r"[<>]"," ",text).replace("\r","\n")
+    return text[:LIMIT]
+
+READERS={"pdf":pdf,"hwp":hwp,"zip":zip_archive,**dict.fromkeys(("docx","pptx","xlsx","hwpx"),office),
          **dict.fromkeys(("txt","md","csv","tsv","log"),plain)}
 SUPPORTED=set(READERS)
 def read(f):
     if f.ext not in READERS:return "","지원하지 않는 형식"
     if f.offline:return "","오프라인 파일"
     if f.ext=="zip" and f.size>ZIP_MAX_BYTES:return "","256MiB 크기 한도 초과"
-    if f.ext in {"pdf","docx","pptx","xlsx","hwpx"} and f.size>48*1024*1024:return "","48MiB 크기 한도 초과"
+    if f.ext in {"pdf","docx","pptx","xlsx","hwpx","hwp"} and f.size>48*1024*1024:return "","48MiB 크기 한도 초과"
     try:text=READERS[f.ext](f.path).strip()
     except Exception as error:
         return "",f"읽기 실패 ({type(error).__name__})"
