@@ -1,10 +1,18 @@
 @echo off
-if exist "%~dp0runtime\organizer.exe" (
-  start "" "%~dp0runtime\organizer.exe"
+if exist "%~dp0Filo.exe" (
+  start "" "%~dp0Filo.exe"
+  exit /b
+)
+if exist "%~dp0src-tauri\target\release\Filo.exe" (
+  start "" "%~dp0src-tauri\target\release\Filo.exe"
+  exit /b
+)
+if exist "%~dp0src-tauri\target\debug\Filo.exe" (
+  start "" "%~dp0src-tauri\target\debug\Filo.exe"
   exit /b
 )
 pushd "%~dp0" || exit /b 1
-call npx.cmd --yes electron@45.3.3 ./desktop
+cargo run --manifest-path "%~dp0src-tauri\Cargo.toml"
 set "organizer_exit=%errorlevel%"
 popd
 exit /b %organizer_exit%

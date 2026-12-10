@@ -10,7 +10,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v1.3.4/Filo-1.3.4-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v1.3.4-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v1.3.4 Windows x64 설치 파일 받기"></a>
+  <a href="https://github.com/downloads-organizer-team/Filo/releases/download/v2.0.0/Filo-2.0.0-Setup-x64.exe"><img src="https://img.shields.io/badge/Windows_x64_Setup-v2.0.0-6854D5?style=for-the-badge&amp;labelColor=343247" alt="Filo v2.0.0 Windows x64 설치 파일 받기"></a>
 </p>
 <p align="center">
   <a href="#빠른-시작">빠른 시작</a> ·
@@ -47,15 +47,17 @@
   <img src="docs/filo-stack.png" alt="오프라인 CSP가 적용된 Electron 화면이 JSON 표준 입출력으로 Python 데스크톱 서비스에 요청하면, Everything 1.5 SDK가 NTFS 색인으로 파일명을 검색하고 정리 엔진이 URL·시간 세션·pypdf와 SQLite 피드백을 반영해 묶음을 추천하며, 중복·이동 계층이 병렬 SHA-256과 WAL·JSON 이력으로 안전하게 이동·복원합니다.">
 </picture>
 
-검색과 정리는 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(CSP `connect-src 'none'`). Everything 1.5 SDK가 NTFS 파일명 색인을 조회하고, Python 정리 엔진이 선택한 위치의 파일명·연속 회차·저장 시각·Windows `Zone.Identifier` 출처와 SQLite 분류 피드백을 비교하며, 병렬 SHA-256 중복 정리와 Append-only WAL(`.wal`)·JSON 이력으로 중도 취소 롤백과 되돌리기를 보장합니다. [검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [구조도 제작 도구](https://github.com/caru-ini/stack-diagram)
+검색과 정리는 외부 서버 통신 없이 Windows PC 내부에서만 실행됩니다(Tauri v2 인프로세스 IPC 전용 CSP, 외부 네트워크 차단). OS 내장 Microsoft Edge WebView2(Tauri v2) 화면이 JSON 표준 입출력으로 Python 정리 엔진과 통신하고, Everything 1.5 SDK가 NTFS 파일명 색인을 조회하며, 병렬 SHA-256 중복 정리와 Append-only WAL(`.wal`)·JSON 이력으로 중도 취소 롤백과 되돌리기를 보장합니다. [검색 설계](docs/search.md) · [정리 알고리즘](docs/analysis.md) · [구조도 제작 도구](https://github.com/caru-ini/stack-diagram)
 
 ## 소스에서 실행
 
-Windows x64에서 Python 3.13, Node.js 22.12 이상과 npm을 준비하고 저장소 루트에서 실행하세요.
+Windows 10(2004+)/11 x64에서 Python 3.13+, Rust 툴체인(`cargo`), Microsoft Edge WebView2 런타임을 준비하고 저장소 루트에서 실행하세요.
 
 ```powershell
-npx.cmd --yes electron@45.3.3 ./desktop
+cargo run --manifest-path src-tauri/Cargo.toml
 ```
+
+Windows 10 구형 환경에 WebView2 런타임이 없는 경우 [Microsoft Edge WebView2 Evergreen 런타임](https://go.microsoft.com/fwlink/p/?LinkId=2124703) 설치가 필요합니다.
 
 전체 테스트는 `python -B -X utf8 -m unittest discover`로 실행합니다. [개발 및 설치 파일 빌드](CONTRIBUTING.md) · [사용 가이드](docs/usage.md)
 

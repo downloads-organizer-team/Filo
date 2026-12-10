@@ -1,4 +1,4 @@
-"""Opt-in Windows UI check. Run with Python Playwright and an Electron executable."""
+"""Opt-in Windows UI check. Run with Python Playwright and a built Filo (Tauri v2 / WebView2) executable."""
 import json
 import os
 from pathlib import Path
@@ -16,7 +16,7 @@ from tests.test_search import isolated_instance
 def verify(executable,everything):
     from playwright.sync_api import sync_playwright, expect
 
-    with TemporaryDirectory(prefix="organizer-ui-") as temporary, ExitStack() as resources:
+    with TemporaryDirectory(prefix="organizer-ui-",ignore_cleanup_errors=True) as temporary, ExitStack() as resources:
         base=Path(temporary)
         downloads,extra,state,profile=(base/k for k in ("Downloads","Projects","State","Profile"))
         for path in (downloads,extra,state):
@@ -41,14 +41,22 @@ def verify(executable,everything):
         env.pop("ELECTRON_RUN_AS_NODE",None)
         def launch():
             return subprocess.Popen([executable,"--remote-debugging-port=0","--remote-debugging-address=127.0.0.1",
-                                     "--user-data-dir="+str(profile),str(APP_ROOT/"desktop")],
+                                     "--user-data-dir="+str(profile)],
                                     env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
 
         def connect(playwright,process):
-            deadline=monotonic()+20
-            port_file=profile/"DevToolsActivePort"
-            while not port_file.exists() and process.poll() is None and monotonic()<deadline:
-                sleep(.1)
+            deadline=monotonic()+25
+            candidates=(profile/"EBWebView"/"DevToolsActivePort", profile/"DevToolsActivePort")
+            port_file=None
+            while port_file is None and process.poll() is None and monotonic()<deadline:
+                for candidate in candidates:
+                    if candidate.exists():
+                        port_file=candidate
+                        break
+                if port_file is None:
+                    sleep(.1)
+            if port_file is None:
+                raise RuntimeError("WebView2 DevToolsActivePort file did not appear within timeout")
             port=port_file.read_text().splitlines()[0]
             browser=playwright.chromium.connect_over_cdp("http://127.0.0.1:"+port)
             context=browser.contexts[0]
@@ -239,15 +247,15 @@ def verify(executable,everything):
                 editor.press("Enter")
                 expect(page.locator("#folder-tree summary").filter(has_text="달빛정원 납품")).to_be_visible()
                 expect(page.locator("#review-count")).to_have_text("폴더 2개 · 파일 6개 선택")
-                page.locator("#organize").click()
+                page.locator("#move-selected").click()
                 expect(dialog.locator(".move-row")).to_have_count(6)
                 dialog.get_by_role("button",name="취소",exact=True).click()
                 filter_box=page.get_by_role("searchbox",name="현재 목록에서 파일명 필터")
                 filter_box.fill("무제")
-                expect(page.locator("#organize")).to_be_disabled()
+                expect(page.locator("#move-selected")).to_be_disabled()
                 filter_box.fill("2주차")
                 expect(page.locator("#review-count")).to_have_text("폴더 1개 · 파일 1개 선택")
-                page.locator("#organize").click()
+                page.locator("#move-selected").click()
                 expect(dialog.locator(".move-row")).to_contain_text("고유 파일 3개")
                 expect(dialog.get_by_role("button",name="1개 파일 이동")).to_have_count(0)
                 dialog.get_by_role("button",name="취소",exact=True).click()
@@ -255,18 +263,19 @@ def verify(executable,everything):
                 box=page.get_by_role("checkbox",name=tree_name+" 선택")
                 box.uncheck()
                 assert page.locator("[data-folder-check]").evaluate("(el)=>el.indeterminate")
-                expect(page.locator("#move-selected")).to_be_disabled()
+                expect(page.locator("#move-selected")).to_be_enabled()
                 expect(page.locator("#review-hint")).to_contain_text("2개 보류")
                 box.check()
                 expect(page.locator("#review-count")).to_have_text("폴더 1개 · 파일 3개 선택")
-                for title in ("여름 프로젝트","달빛정원"):
+                for idx,title in enumerate(("여름 프로젝트","달빛정원")):
+                    if idx>0:
+                        page.get_by_role("button",name="파일 정리하기").first.click()
+                        dialog.get_by_role("button",name="분석 시작").click()
+                        filter_box=page.get_by_role("searchbox",name="현재 목록에서 파일명 필터")
                     filter_box.fill(title)
-                    if title=="달빛정원":
-                        page.get_by_role("button",name="파일 이동",exact=True).click()
-                    else:
-                        page.locator("#organize").click()
-                        expect(dialog.locator(".move-row")).to_have_count(3)
-                        dialog.get_by_role("button",name="3개 파일 이동",exact=True).click()
+                    page.locator("#move-selected").click()
+                    expect(dialog.locator(".move-row")).to_have_count(3)
+                    dialog.get_by_role("button",name="3개 파일 이동",exact=True).click()
                     expect(dialog.get_by_role("heading",name="파일 처리 결과")).to_be_visible()
                     destination=extra/("달빛정원 납품" if title=="달빛정원" else title)
                     assert len(list(destination.iterdir()))==3
@@ -274,9 +283,16 @@ def verify(executable,everything):
                 assert not errors,errors
                 page.get_by_role("button",name="설정",exact=True).click()
                 dialog.get_by_role("radio",name="크게").check()
+                page.wait_for_function("r=>Math.abs(devicePixelRatio-r)<0.01",arg=pixel_ratio)
                 page.close()
-                process.wait(timeout=8)
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.terminate()
+                    process.wait(timeout=8)
+                sleep(.5)
                 (profile/"DevToolsActivePort").unlink(missing_ok=True)
+                (profile/"EBWebView"/"DevToolsActivePort").unlink(missing_ok=True)
                 process=launch()
                 page=connect(playwright,process)
                 dialog=page.get_by_role("dialog")
@@ -297,7 +313,7 @@ def verify(executable,everything):
                 dialog.get_by_role("button",name="닫기",exact=True).last.click()
                 existing=extra/"여름 프로젝트"
                 existing.mkdir()
-                page.get_by_role("button",name="파일 정리하기").click()
+                page.get_by_role("button",name="파일 정리하기").first.click()
                 dialog.locator('[value="reuse"]').check()
                 dialog.get_by_role("button",name="분석 시작").click()
                 single=page.get_by_role("searchbox",name="현재 목록에서 파일명 필터")
@@ -322,7 +338,7 @@ def verify(executable,everything):
                 assert not existing.exists()
                 existing=extra/"여름 보관함"
                 assert existing.is_dir()
-                page.locator("#organize").click()
+                page.locator("#move-selected").click()
                 dialog.get_by_role("button",name="1개 파일 이동",exact=True).click()
                 expect(dialog.get_by_role("heading",name="파일 처리 결과")).to_be_visible()
                 assert len(list(existing.iterdir()))==1
@@ -332,7 +348,7 @@ def verify(executable,everything):
                 expect(dialog.get_by_role("heading",name="파일 처리 결과")).to_be_visible()
                 assert existing.is_dir() and not list(existing.iterdir())
                 dialog.get_by_role("button",name="닫기",exact=True).last.click()
-                page.get_by_role("button",name="정리할 폴더 변경").click()
+                page.get_by_role("button",name="파일 정리하기").first.click()
                 dialog.locator("#extra-options summary").click()
                 dialog.locator("#opt-extension").check()
                 expect(dialog.locator("#min-confidence")).to_be_hidden()

@@ -20,7 +20,7 @@ Filo는 **어떠한 개인정보도 수집하지 않습니다.**
 Filo는 모든 파일 검색·정리 기능을 **사용자 PC 내부에서만** 처리하며 외부 네트워크 요청을 발생시키지 않습니다. 기능별 로컬 접근 범위는 다음과 같습니다.
 - **파일 검색:** 현재 Windows 계정이 읽을 수 있는 로컬 고정 드라이브의 파일·폴더 이름과 기본 파일 메타데이터를 기기 내에서만 색인합니다(관리자 권한 상승 없음, 검색어·실행 이력 미저장).
 - **파일 정리:** 사용자가 선택한 폴더를 대상으로만 파일명, 확장자, 문서 미리보기 텍스트(PDF·Office·텍스트 등), 로컬 다운로드 출처 메타데이터(`Zone.Identifier`)를 기기 내 메모리에서 분석해 분류·중복 검사·정리 및 되돌리기를 수행합니다.
-- **로컬 저장 위치:** 앱 설정, 파일 이동·되돌리기 이력, 앱 전용 로컬 검색 색인(Everything 인스턴스) 데이터는 사용자 PC의 `%LOCALAPPDATA%\MoaFileReview` 및 `%APPDATA%` 하위 앱 프로필 폴더에만 저장됩니다.
+- **로컬 저장 위치:** 앱 설정, 파일 이동·되돌리기 이력, 앱 전용 로컬 검색 색인(Everything 인스턴스) 및 WebView2 프로필 데이터는 사용자 PC의 `%LOCALAPPDATA%\MoaFileReview` 및 `%LOCALAPPDATA%\com.downloadsorganizer.filo` 폴더에만 저장됩니다.
 - **삭제 방법:** 사용자는 언제든지 위 로컬 폴더를 직접 삭제하거나 앱을 제거하여 저장된 로컬 데이터를 지울 수 있습니다.
 
 ### 3. 제3자 제공 및 외부 통신
@@ -52,7 +52,7 @@ Filo **does not collect any personal data.**
 Filo performs all file search and organization features strictly **on your local device** with zero outbound network requests. Local access scope differs by feature:
 - **File search:** Indexes file and folder names (and basic file metadata) on local fixed drives readable by the current Windows account strictly on-device (no administrator elevation; search and run history disabled).
 - **File organization:** Targets only the folder(s) you select, analyzing file names, document text previews (such as PDF, Office, and plain text), and local download origin metadata (`Zone.Identifier`) in memory on your PC for classification, duplicate detection, organization, and undo.
-- **On-device storage:** Application preferences, file-move/undo history, and the app-scoped local search index (Everything instance) are stored only on your PC under `%LOCALAPPDATA%\MoaFileReview` and the application profile directory under `%APPDATA%`.
+- **On-device storage:** Application preferences, file-move/undo history, the app-scoped local search index (Everything instance), and WebView2 profile data are stored only on your PC under `%LOCALAPPDATA%\MoaFileReview` and `%LOCALAPPDATA%\com.downloadsorganizer.filo`.
 - **Data removal:** You can delete all locally stored application data at any time by removing those directories or uninstalling Filo.
 
 ### 3. Third-Party Sharing and Network Activity
